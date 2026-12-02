@@ -8,7 +8,7 @@
 # `make check`, its CI configuration through the shared workflow's planner and actionlint, and its
 # image, built and started until its health check reports the database.
 #
-# Usage: bin/check-template.sh [DIR]    (needs copier, Docker, Python 3.14 and Node 24)
+# Usage: bin/check-template.sh [DIR]    (needs copier, uv, Docker, Python 3.14 and Node 24)
 #   DIR      where the application is rendered (default: a temporary directory, removed after)
 #   COPIER   the copier command (default: copier)
 #   PORT     the host port the image is tried on (default: 18080)

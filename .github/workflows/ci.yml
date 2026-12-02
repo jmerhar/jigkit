@@ -92,6 +92,9 @@ jobs:
         with:
           node-version: "24"
 
+      # The rendered application's `make venv` builds its virtualenv with uv.
+      - uses: astral-sh/setup-uv@v10
+
       - name: Install
         run: |
           pip install copier
