@@ -21,6 +21,9 @@ files = [
   "fetch/devtools-fetch.sh",
   "make/npm.mk",
   "bin/npm-ci.sh",
+  "make/python.mk",
+  "bin/python-venv.sh",
+  "bin/check-python.py",
 ]
 coverage = true
 
@@ -32,7 +35,7 @@ background = "#2f6f5e"
 
 # Every check `make lint` runs.
 [lint]
-checks = ["shellcheck", "ruff", "lockfile", "version", "compose", "devtools"]
+checks = ["shellcheck", "ruff", "lockfile", "version", "compose", "devtools", "python"]
 ruff = "backend/.venv/bin/ruff"
 
 # Each combination of compose files that is run, validated by `make lint` and CI.
@@ -128,3 +131,7 @@ env = { RUFF = "ruff" }
 
 [[ci.image]]
 image = "ghcr.io/{{ github_owner }}/{{ app_slug }}"
+
+[python]
+dockerfiles = ["Dockerfile"]
+pyprojects = ["backend/pyproject.toml"]

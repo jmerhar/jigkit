@@ -4,6 +4,11 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+### Changed
+
+- The template names its Python version in `.python-version`; `make venv` builds the backend's
+  virtualenv from it, and `make lint` checks the image, `requires-python` and CI agree with it.
+
 ## 0.22.0 — 2026-11-29
 
 ### Changed
