@@ -1,5 +1,9 @@
 .PHONY: install test test-js check-template coverage lint build release check clean
 
+VENV := python/.venv
+
+VENV := python/.venv
+
 # help, devtools-update, coverage-tooling, node-modules and lockfile come from jmerhar/devtools;
 # make fetches them on the first run and whenever devtools.toml changes.
 .DEFAULT_GOAL := help
@@ -9,8 +13,7 @@ include .devtools/make/devtools.mk
 
 ##@ Setup
 
-install: ## Create the virtualenv and js/node_modules with everything the checks need
-	python3.14 -m venv python/.venv
+install: venv ## Create the virtualenv and js/node_modules with everything the checks need
 	python/.venv/bin/pip install --quiet --upgrade pip
 	python/.venv/bin/pip install --quiet -e "python[dev,postgres]"
 	$(MAKE) node-modules
@@ -28,6 +31,7 @@ coverage: ## Run both suites with coverage and print the summary CI gates on
 
 lint: ## ruff (lint and format), ShellCheck, the lockfile's registry, one version everywhere
 	bin/lint.sh
+	$(MAKE) --no-print-directory check-python
 
 check-template: ## Render the template into an application and run its checks and image
 	bin/check-template.sh $(DIR)
