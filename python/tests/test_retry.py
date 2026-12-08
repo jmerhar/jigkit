@@ -28,7 +28,12 @@ def headers(value: str | None) -> httpx.Headers:
         ("-5", 45.0),
         ("1.5", 45.0),
         ("0", 45.0),
-        ("Sun, 06 Nov 1994 08:50:37", 45.0),
+        ("Sun, 06 Nov 1994 08:50:37", 60.0),
+        ("Sunday, 06-Nov-94 08:50:37 GMT", 60.0),
+        ("Sun Nov  6 08:50:37 1994", 60.0),
+        ("Sun, 06 Nov 1994 08:50:37 -0000", 60.0),
+        ("Sun, 06 Nov 1994 25:61:61 GMT", 45.0),
+        ("1e3", 45.0),
     ],
 )
 def test_reads_seconds_or_a_date_and_falls_back_to_the_default(
@@ -42,6 +47,16 @@ def test_keeps_the_wait_within_its_bounds() -> None:
     assert retry_after(headers("3600"), default=60, maximum=300) == 300
     assert retry_after(headers("5"), default=60, minimum=10) == 10
     assert retry_after(headers(None), default=600, maximum=120) == 120
+
+
+def test_other_scripts_digits_are_not_seconds() -> None:
+    for value in ("²", "١٢", "１２"):
+        assert retry_after({"retry-after": value}, default=45) == 45
+
+
+def test_bounds_the_wrong_way_round_are_refused() -> None:
+    with pytest.raises(ValueError, match="maximum is below minimum"):
+        retry_after(headers("7"), default=45, minimum=10, maximum=5)
 
 
 def test_reads_any_mapping_with_get() -> None:
