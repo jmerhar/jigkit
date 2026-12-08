@@ -16,6 +16,8 @@ services:
     read_only: false
     environment:
       LOG_LEVEL: DEBUG
+      # The reloader and the application are two processes, and one log file takes one writer.
+      LOG_TO_FILE: "false"
       # Vite serves the interface here, so the API serves no static files.
       STATIC_DIR: ""
       PYTHONPATH: /app/src

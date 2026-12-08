@@ -4,8 +4,8 @@
 # image rather than naming a build context. Building from source is docker-compose.build.yml,
 # which `make up` adds.
 #
-# Everything mutable lives in ./data: the database. Back that directory up and there is nothing
-# else to keep.
+# Everything mutable lives in ./data: the database, and the rotating log in data/logs. Back that
+# directory up and there is nothing else to keep.
 services:
   {{ app_slug }}:
     # The release line: every release that keeps these settings and the stored data working.

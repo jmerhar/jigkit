@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from jigkit.logging import configure_logging
 from jigkit.notify import Sender
 from jigkit.web import (
     health_router,
@@ -38,6 +39,9 @@ def create_app(settings: Settings | None = None, sender: Sender | None = None) -
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Again here, since a reloading development server runs the application in a process of
+        # its own that never runs __main__.
+        configure_logging(settings)
         services = build_services(settings, sender)
         app.state.services = services
         try:

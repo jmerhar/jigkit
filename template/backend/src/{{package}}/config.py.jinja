@@ -1,7 +1,7 @@
 """Runtime configuration, read from the environment.
 
 Built on jigkit's ``AppSettings``, which supplies the data directory, the database URL, the log
-level, ``PUBLIC_URL``, ``COOKIE_SECURE``, ``FORWARDED_ALLOW_IPS``, ``TZ`` and ``REVISION``, and
+level and its rotating file, ``PUBLIC_URL``, ``COOKIE_SECURE``, ``FORWARDED_ALLOW_IPS``, ``TZ`` and ``REVISION``, and
 the rules every app shares: a blank variable means unset, and a secret can be given as ``X`` or
 ``X_FILE`` but not both.
 """
@@ -16,6 +16,7 @@ class Settings(AppSettings):
     """Everything the application reads from its environment."""
 
     database_filename = "{{ app_slug }}.db"
+    log_filename = "{{ app_slug }}.log"
 
     login_attempts_per_minute: int = 10
 

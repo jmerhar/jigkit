@@ -2,6 +2,14 @@
 
 All notable changes to jigkit are recorded here. The Python and npm packages share one version.
 
+## Unreleased
+
+### Changed
+
+- The template's application writes its rotating log file, `data/logs/<app>.log`, through
+  `configure_logging(settings)`, set up again at startup for a reloading development server,
+  which turns the file off.
+
 ## 0.25.0 — 2026-12-08
 
 ### Added
