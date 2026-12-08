@@ -4,6 +4,13 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+### Added
+
+- `jigkit.web.SideServer`: a second listener for one small ASGI app, such as a webhook route on a
+  port of its own, started and stopped inside the application's lifespan so it shares its
+  services. It has `serve()`'s logging, forwarded-header and Server-header behaviour, refuses a
+  port it cannot bind, and leaves the process's signals to the main server.
+
 ### Changed
 
 - The template names its Python version in `.python-version`; `make venv` builds the backend's

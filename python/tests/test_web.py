@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import jigkit.web.server as serve_module
 from jigkit.settings import AppSettings
 from jigkit.web import (
     IMMUTABLE,
+    SideServer,
     health_router,
     install_security_headers,
     install_write_guard,
@@ -453,3 +455,98 @@ class TestServe:
             9000,
             64,
         )
+
+
+class TestSideServer:
+    @staticmethod
+    def side_app() -> FastAPI:
+        app = FastAPI()
+
+        @app.post("/hook")
+        async def hook(request: Request) -> dict[str, str]:
+            return {"client": request.client.host if request.client else ""}
+
+        return app
+
+    async def test_serves_its_own_app_on_its_own_port_and_stops_cleanly(self) -> None:
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+        before = asyncio.all_tasks()
+
+        await side.start()
+        port = side.port
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+            hook = await client.post("/hook")
+            other = await client.get("/api/health")
+        await side.stop()
+
+        assert (hook.status_code, hook.json()) == (200, {"client": "127.0.0.1"})
+        assert other.status_code == 404
+        assert "server" not in hook.headers
+        assert asyncio.all_tasks() == before
+        with pytest.raises(httpx.ConnectError):
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+                await client.post("/hook")
+
+    async def test_believes_forwarded_headers_only_from_the_configured_proxies(self) -> None:
+        trusted = SideServer(
+            self.side_app(), AppSettings(forwarded_allow_ips="127.0.0.1"), port=0, host="127.0.0.1"
+        )
+        untrusted = SideServer(
+            self.side_app(), AppSettings(forwarded_allow_ips="10.0.0.1"), port=0, host="127.0.0.1"
+        )
+        await trusted.start()
+        await untrusted.start()
+        headers = {"X-Forwarded-For": "203.0.113.9"}
+        async with httpx.AsyncClient() as client:
+            believed = await client.post(f"http://127.0.0.1:{trusted.port}/hook", headers=headers)
+            ignored = await client.post(f"http://127.0.0.1:{untrusted.port}/hook", headers=headers)
+        await trusted.stop()
+        await untrusted.stop()
+
+        assert believed.json() == {"client": "203.0.113.9"}
+        assert ignored.json() == {"client": "127.0.0.1"}
+
+    async def test_leaves_the_process_signals_alone(self) -> None:
+        import signal
+
+        handler = signal.getsignal(signal.SIGTERM)
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+
+        await side.start()
+        during = signal.getsignal(signal.SIGTERM)
+        await side.stop()
+
+        assert during is handler
+
+    async def test_a_port_in_use_is_refused_at_start(self) -> None:
+        first = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+        await first.start()
+        second = SideServer(self.side_app(), AppSettings(), port=first.port, host="127.0.0.1")
+
+        with pytest.raises(OSError):
+            await second.start()
+        await first.stop()
+
+    async def test_reports_misuse(self) -> None:
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+
+        with pytest.raises(RuntimeError, match="not been started"):
+            _ = side.port
+        await side.stop()
+        await side.start()
+        with pytest.raises(RuntimeError, match="already running"):
+            await side.start()
+        await side.stop()
+
+    async def test_says_when_it_stopped_before_starting(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+
+        async def gives_up(sockets: object = None) -> None:
+            return None
+
+        monkeypatch.setattr(side._server, "serve", gives_up)
+        with pytest.raises(RuntimeError, match="stopped before it started"):
+            await side.start()
+        await side.stop()

@@ -1,0 +1,44 @@
+name: Released template
+
+# The template as the latest release ships it, rendered and checked as CI checks main's. New
+# applications are rendered from that release, and the shared tooling it fetches moves on without
+# it, so a failure here means a release is due.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  template:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # copier describes the template's commit from the tags.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      # The rendered application's `make venv` builds its virtualenv with uv.
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install copier
+        run: pip install copier
+
+      - name: Check out the latest release
+        run: git checkout --quiet "$(git describe --tags --abbrev=0)"
+
+      - name: Install the npm package's dependencies
+        run: npm ci --no-audit --no-fund --prefix js
+
+      - name: Render and check an application
+        run: bin/check-template.sh

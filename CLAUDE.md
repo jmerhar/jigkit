@@ -37,7 +37,7 @@ python/src/jigkit/
   influx/          InfluxDB 3 and 2.x sinks, line protocol, SQL reads (extra influx)
   heartbeat.py     push-monitor heartbeat after delivered writes (extra heartbeat)
   web/             FastAPI building blocks: access.py (AccessPolicy), guard.py, spa.py, health.py,
-                   manifest.py, server.py (serve) (extra web)
+                   manifest.py, server.py (serve, SideServer) (extra web)
   scheduler.py     Schedule (jobs on their own intervals), TickLoop (one job on a fixed tick)
   notify.py        AppriseSender, redact_url (extra notify)
   ratelimit.py     RateLimiter
@@ -93,6 +93,9 @@ devtools.toml      the shared scripts fetched from jmerhar/devtools into .devtoo
   running image. jigkit's ruff skips `template/`. A line whose wrapping depends on the
   application's name breaks `ruff format --check` in some applications, so a name goes into a
   short statement of its own (a constant, a variable) rather than a long call.
+- **The released template is checked weekly** by `.github/workflows/released-template.yml`,
+  which runs the same check on the latest release tag: new applications render from it, and the
+  shared tooling it fetches moves on, so a failure there means a release is due.
 - **The template pins the release copier renders from** (`_commit`), so it needs no change per
   release; rendered from a later commit it pins the release before.
 

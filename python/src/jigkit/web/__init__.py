@@ -10,7 +10,8 @@ factory and lifespan and takes only the pieces it wants:
 - :func:`health_router`: ``/health``, which queries the database;
 - :func:`manifest_router`: ``/manifest.webmanifest``, for adding the app to a home screen, built
   from :func:`web_manifest` and :func:`manifest_response`;
-- :func:`serve`: uvicorn, believing forwarded headers only from the configured proxies.
+- :func:`serve`: uvicorn, believing forwarded headers only from the configured proxies;
+- :class:`SideServer`: a second listener in the same process, such as for a webhook route.
 """
 
 from jigkit.web.access import AccessPolicy, Route, route_templates
@@ -28,7 +29,7 @@ from jigkit.web.manifest import (
     preferred_language,
     web_manifest,
 )
-from jigkit.web.server import serve
+from jigkit.web.server import SideServer, serve
 from jigkit.web.spa import IMMUTABLE, mount_spa
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "AccessPolicy",
     "Health",
     "Route",
+    "SideServer",
     "health_router",
     "install_security_headers",
     "install_write_guard",
