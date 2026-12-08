@@ -89,7 +89,7 @@ class SideServer:
         self._config = uvicorn.Config(
             app, host=host, port=port, lifespan="off", **_options(settings)
         )
-        self._server = _QuietServer(self._config)
+        self._server: _QuietServer | None = None
         self._socket: socket.socket | None = None
         self._task: asyncio.Task[None] | None = None
 
@@ -101,29 +101,40 @@ class SideServer:
         return self._socket.getsockname()[1]
 
     async def start(self) -> None:
-        """Bind the port, raising when it cannot, and serve on a background task."""
+        """Bind the port, raising when it cannot, and serve on a background task.
+
+        It can be started again once stopped. A start that fails or is cancelled leaves nothing
+        running and the port closed.
+        """
         if self._task is not None:
             raise RuntimeError("the side server is already running")
         # Bound here rather than by uvicorn, which exits the process on a port it cannot bind.
         family = socket.AF_INET6 if ":" in self._config.host else socket.AF_INET
         self._socket = socket.create_server((self._config.host, self._config.port), family=family)
+        # A uvicorn server runs once: its state stays exited after a shutdown.
+        self._server = _QuietServer(self._config)
         self._task = asyncio.create_task(self._server.serve(sockets=[self._socket]))
-        while not self._server.started:
-            if self._task.done():
-                self._task.result()
-                raise RuntimeError("the side server stopped before it started")
-            await asyncio.sleep(0.01)
+        try:
+            while not self._server.started:
+                if self._task.done():
+                    self._task.result()
+                    raise RuntimeError("the side server stopped before it started")
+                await asyncio.sleep(0.01)
+        except BaseException:
+            await self.stop()
+            raise
 
     async def stop(self) -> None:
         """Finish the requests in flight, close the port and wait for the task."""
         if self._task is None:
             return
+        # A task is only ever started on a bound socket, with its server.
+        assert self._server is not None and self._socket is not None
         self._server.should_exit = True
         try:
             await self._task
         finally:
             self._task = None
-            # A task is only ever started on a bound socket.
-            assert self._socket is not None
+            self._server = None
             self._socket.close()
             self._socket = None

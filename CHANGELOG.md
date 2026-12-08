@@ -4,6 +4,11 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+### Fixed
+
+- `SideServer` starts again after `stop()`, where a second `start()` returned without serving;
+  and a start that fails or is cancelled closes its port and leaves no task running.
+
 ## 0.23.0 — 2026-12-08
 
 ### Added

@@ -538,15 +538,41 @@ class TestSideServer:
             await side.start()
         await side.stop()
 
-    async def test_says_when_it_stopped_before_starting(
+    async def test_a_start_that_fails_leaves_nothing_behind(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
 
-        async def gives_up(sockets: object = None) -> None:
+        async def gives_up(self: object, sockets: object = None) -> None:
             return None
 
-        monkeypatch.setattr(side._server, "serve", gives_up)
+        monkeypatch.setattr(serve_module._QuietServer, "serve", gives_up)
         with pytest.raises(RuntimeError, match="stopped before it started"):
             await side.start()
-        await side.stop()
+
+        assert (side._task, side._socket) == (None, None)
+        with pytest.raises(RuntimeError, match="not been started"):
+            _ = side.port
+
+    async def test_starts_again_once_stopped(self) -> None:
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+
+        for _ in range(2):
+            await side.start()
+            async with httpx.AsyncClient() as client:
+                response = await client.post(f"http://127.0.0.1:{side.port}/hook")
+            await side.stop()
+            assert response.status_code == 200
+
+    async def test_a_cancelled_start_leaves_nothing_running(self) -> None:
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+        before = asyncio.all_tasks()
+
+        starting = asyncio.create_task(side.start())
+        await asyncio.sleep(0)
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+
+        assert asyncio.all_tasks() - {asyncio.current_task()} <= before
+        assert (side._task, side._socket) == (None, None)
