@@ -2,7 +2,7 @@
 
 All notable changes to jigkit are recorded here. The Python and npm packages share one version.
 
-## Unreleased
+## 0.23.1 — 2026-12-08
 
 ### Fixed
 
