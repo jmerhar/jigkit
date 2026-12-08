@@ -121,6 +121,5 @@ devtools.toml's `[version]` lists, dates the changelog's Unreleased section, com
 Pushing the tag runs `.github/workflows/release.yml`: it tests, builds, publishes to PyPI by
 trusted publishing (environment `pypi`, no token) and to npmjs from environment `npm` (trusted
 publishing once npmjs names it, `NPM_TOKEN` until then, with provenance either way), and creates
-the GitHub release from the changelog. Between releases the manifests carry the next
-development version: `0.2.0.dev0` in the pyproject, and npm's spelling of it, `0.2.0-dev.0`, in
-`js/package.json`.
+the GitHub release from the changelog. Between releases the manifests keep the version last
+released; a release of fixes alone is a patch (0.2.1), and one that adds anything a minor (0.3.0).

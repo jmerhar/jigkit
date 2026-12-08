@@ -74,11 +74,13 @@ make install
 backend/.venv/bin/pip install --quiet -e "$root/python[auth,db,notify,passkeys,web,testing]"
 (cd "$root/js" && npm run build >/dev/null)
 (cd frontend && npm install --no-save --no-audit --no-fund "$root/js" >/dev/null)
-expected=$(grep -m1 -oE '"version": "[^"]+"' "$root/js/package.json" | cut -d'"' -f4)
-python_jigkit=$(backend/.venv/bin/python -c 'import importlib.metadata as m; print(m.version("jigkit"))')
-npm_jigkit=$(cd frontend && node -p 'require("@jmerhar/jigkit/package.json").version')
-echo "jigkit in the application: $python_jigkit (Python), $npm_jigkit (npm); this checkout: $expected"
-if [ "$npm_jigkit" != "$expected" ] || [ "${python_jigkit//.dev/-dev.}" != "$expected" ]; then
+# The checkout's jigkit can carry the same version as the release the application pins, so where
+# each package comes from is what shows the application runs on this checkout.
+python_jigkit=$(backend/.venv/bin/python -c 'import jigkit, pathlib; print(pathlib.Path(jigkit.__file__).resolve())')
+npm_api=$(cd frontend && node -p 'require("fs").realpathSync(require.resolve("@jmerhar/jigkit/api"))')
+echo "jigkit in the application: $python_jigkit (Python), $npm_api (npm)"
+if [[ $python_jigkit != "$(cd "$root" && pwd -P)/python/src/"* ]] ||
+  ! cmp -s "$npm_api" "$root/js/dist/api.js"; then
   echo "template check: the application is not on this checkout's jigkit" >&2
   exit 1
 fi
