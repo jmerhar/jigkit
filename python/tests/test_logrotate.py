@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import logging
 import os
+import shutil
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -222,4 +223,87 @@ def test_a_closed_stream_on_a_new_day_still_rotates(tmp_path: Path, logger: logg
     logger.info("today")
 
     assert names(tmp_path) == ["app.2026-12-08.log.gz", "app.log"]
+    assert read(tmp_path / "app.log") == "today\n"
+
+
+def test_a_removed_log_directory_is_made_again(tmp_path: Path, logger: logging.Logger) -> None:
+    clock = Clock("2026-12-08T23:00:00+00:00")
+    logs = tmp_path / "logs"
+    logger.addHandler(handler(logs / "app.log", clock))
+    logger.info("before")
+    shutil.rmtree(logs)
+    clock.to("2026-12-09T01:00:00+00:00")
+
+    logger.info("after")
+
+    assert read(logs / "app.log") == "after\n"
+
+
+def test_a_file_that_cannot_be_compressed_is_kept_uncompressed(
+    tmp_path: Path, logger: logging.Logger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock("2026-12-08T23:00:00+00:00")
+    logger.addHandler(handler(tmp_path / "app.log", clock))
+    logger.info("yesterday")
+
+    def no_space(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(gzip, "open", no_space)
+    clock.to("2026-12-09T01:00:00+00:00")
+    logger.info("today")
+
+    assert names(tmp_path) == ["app.2026-12-08.log", "app.log"]
+    assert read(tmp_path / "app.2026-12-08.log") == "yesterday\n"
+    assert read(tmp_path / "app.log") == "today\n"
+
+
+def test_uncompressed_finished_files_count_for_naming_and_pruning(
+    tmp_path: Path, logger: logging.Logger
+) -> None:
+    (tmp_path / "app.2026-12-08.log").write_text("kept uncompressed\n")
+    (tmp_path / "app.2026-10-01.log").write_text("too old\n")
+    (tmp_path / "app.2026-12-08.log.gz.partial").write_bytes(b"cut short")
+    clock = Clock("2026-12-08T23:00:00+00:00")
+    logger.addHandler(handler(tmp_path / "app.log", clock, retention_days=30))
+    logger.info("more of today")
+    clock.to("2026-12-09T01:00:00+00:00")
+
+    logger.info("tomorrow")
+
+    assert names(tmp_path) == ["app.2026-12-08.1.log.gz", "app.2026-12-08.log", "app.log"]
+
+
+def test_a_file_that_cannot_be_renamed_keeps_growing(
+    tmp_path: Path, logger: logging.Logger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock("2026-12-08T23:00:00+00:00")
+    logger.addHandler(handler(tmp_path / "app.log", clock))
+    logger.info("yesterday")
+
+    def refused(self: Path, target: Path) -> Path:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "rename", refused)
+    clock.to("2026-12-09T01:00:00+00:00")
+    logger.info("today")
+
+    assert names(tmp_path) == ["app.log"]
+    assert read(tmp_path / "app.log") == "yesterday\ntoday\n"
+
+
+def test_a_failure_while_pruning_loses_nothing(
+    tmp_path: Path, logger: logging.Logger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = handler(tmp_path / "app.log", Clock("2026-12-08T23:00:00+00:00"))
+    logger.addHandler(made)
+    logger.info("yesterday")
+
+    def refused() -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(made, "prune", refused)
+    made.clock.to("2026-12-09T01:00:00+00:00")  # type: ignore[attr-defined]
+    logger.info("today")
+
     assert read(tmp_path / "app.log") == "today\n"

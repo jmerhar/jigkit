@@ -7,12 +7,17 @@ for the further files of a day that reached the size cap more than once. A finis
 than the retention goes, and so do the oldest finished files while all of them and the active file
 together exceed the budget.
 
+Rotation loses no lines when the file system refuses it: a file that cannot be compressed is kept
+uncompressed under its day's name, one that cannot be renamed goes on growing until the next
+rotation, and a removed log directory is made again.
+
 Only one process may write a given file: rotation renames and removes files, which another
 process writing the same file would not see.
 """
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import logging
 import re
@@ -52,7 +57,7 @@ class DailyRotatingFileHandler(BaseRotatingHandler):
         self.clock = clock
         self._finished = re.compile(
             rf"^{re.escape(self.path.stem)}\.(\d{{4}}-\d{{2}}-\d{{2}})(?:\.(\d+))?"
-            rf"{re.escape(self.path.suffix)}\.gz$"
+            rf"{re.escape(self.path.suffix)}(?:\.gz)?$"
         )
         super().__init__(self.path, "a", encoding="utf-8")
         # The day the active file's lines belong to: the day it was last written, so a restart
@@ -71,22 +76,49 @@ class DailyRotatingFileHandler(BaseRotatingHandler):
         return size > 0 and size + len(self.format(record).encode("utf-8")) + 1 > self.max_bytes
 
     def doRollover(self) -> None:  # noqa: N802
-        """Compress the active file under its day's name, start a new one, and prune."""
+        """Move the active file to its day's name, start a new one, compress the finished one,
+        and prune."""
         if self.stream is not None:
             self.stream.close()
             self.stream = None  # type: ignore[assignment]
+        finished = None
         if self.path.exists() and self.path.stat().st_size > 0:
             target = self._next_name(self._day)
-            with self.path.open("rb") as source, gzip.open(target, "wb") as compressed:
-                shutil.copyfileobj(source, compressed)
-            self.path.unlink()
+            try:
+                self.path.rename(target)
+                finished = target
+            except OSError:
+                pass
         self._day = self._date(self.clock())
         self.stream = self._open()
-        self.prune()
+        if finished is not None:
+            self._compress(finished)
+        with contextlib.suppress(OSError):
+            self.prune()
+
+    def _open(self):  # type: ignore[no-untyped-def]
+        """Open the active file, making its directory again if it was removed."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
+
+    def _compress(self, finished: Path) -> None:
+        """Gzip a finished file beside itself, keeping it uncompressed if that fails."""
+        compressed = finished.with_name(f"{finished.name}.gz")
+        partial = finished.with_name(f"{finished.name}.gz.partial")
+        try:
+            with finished.open("rb") as source, gzip.open(partial, "wb") as out:
+                shutil.copyfileobj(source, out)
+            partial.replace(compressed)
+            finished.unlink()
+        except OSError:
+            partial.unlink(missing_ok=True)
 
     def prune(self) -> None:
         """Remove finished files past the retention, then the oldest while over the budget."""
         oldest = self._date(self.clock()) - timedelta(days=self.retention_days)
+        # A compression the process did not live to finish leaves its partial file behind.
+        for partial in self.path.parent.glob(f"{self.path.stem}.*{self.path.suffix}.gz.partial"):
+            partial.unlink(missing_ok=True)
         finished = sorted(self._finished_files())
         kept = []
         for day, _index, file in finished:
@@ -112,13 +144,13 @@ class DailyRotatingFileHandler(BaseRotatingHandler):
         return found
 
     def _next_name(self, day: date) -> Path:
-        """The first unused finished name for ``day``."""
+        """The first finished name for ``day`` unused compressed or not, without ``.gz``."""
         base = f"{self.path.stem}.{day.isoformat()}"
         index = 0
         while True:
             name = base if index == 0 else f"{base}.{index}"
-            target = self.path.with_name(f"{name}{self.path.suffix}.gz")
-            if not target.exists():
+            target = self.path.with_name(f"{name}{self.path.suffix}")
+            if not target.exists() and not target.with_name(f"{target.name}.gz").exists():
                 return target
             index += 1
 

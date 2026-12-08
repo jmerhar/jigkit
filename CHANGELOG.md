@@ -4,6 +4,13 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+### Fixed
+
+- `DailyRotatingFileHandler` loses no lines when the file system refuses a rotation: a file it
+  cannot compress stays uncompressed under its day's name, one it cannot rename goes on growing
+  until the next rotation, a failure while pruning is ignored, and a removed log directory is
+  made again. A compression the process did not finish leaves no partial file behind.
+
 ### Changed
 
 - The template's application writes its rotating log file, `data/logs/<app>.log`, through
