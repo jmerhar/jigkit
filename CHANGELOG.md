@@ -4,6 +4,12 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+### Added
+
+- `jigkit.retry.retry_after`: the seconds a response's Retry-After asks a client to wait, read as
+  seconds or as an HTTP date, with a default for a missing, unreadable or past value, and kept
+  between a minimum and a maximum. It needs no extra.
+
 ## 0.23.1 — 2026-12-08
 
 ### Fixed

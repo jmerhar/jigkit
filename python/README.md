@@ -26,6 +26,7 @@ pip install "jigkit[db]"
 | `jigkit.notify` | `notify` | Apprise delivery off the event loop, and URL redaction for logs |
 | `jigkit.ratelimit` | — | `RateLimiter`: a token bucket per client with bounded memory |
 | `jigkit.refusals` | — | `NOT_AUTHENTICATED`, `SETUP_REQUIRED`: the `detail` codes the npm package's client knows |
+| `jigkit.retry` | — | `retry_after`: the wait a Retry-After header asks for, as seconds or a date, within bounds |
 | `jigkit.auth` | `auth` | Argon2id passwords, a bounded failed-login throttle, the session cookie |
 | `jigkit.auth.sessions` | `auth`, `db` | logins in the database as hashed, revocable tokens with a sliding expiry |
 | `jigkit.auth.invitations` | `auth`, `db` | one-time links, kept as hashes, for someone to choose their own password, for a new account or a reset |

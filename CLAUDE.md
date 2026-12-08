@@ -42,6 +42,7 @@ python/src/jigkit/
   notify.py        AppriseSender, redact_url (extra notify)
   ratelimit.py     RateLimiter
   refusals.py      NOT_AUTHENTICATED, SETUP_REQUIRED: refusal codes, the same in api.ts
+  retry.py         retry_after(): the wait a Retry-After header asks for
   auth/            passwords.py, throttle.py, cookies.py (extra auth); sessions.py
                    (SessionMixin, SessionStore; extras auth and db); invitations.py
                    (InvitationMixin, InvitationStore; extras auth and db); passkeys.py (extras
