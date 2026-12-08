@@ -14,7 +14,7 @@ pip install "jigkit[db]"
 | `jigkit.db` | `db` | an async engine with SQLite's pragmas (foreign keys, WAL, busy timeout), a session factory, a commit-or-roll-back `session_scope` |
 | `jigkit.models` | `db` | a declarative `Base` with deterministic constraint names, `UtcDateTime`, `TimestampMixin` |
 | `jigkit.migrations` | `db` | the whole of an Alembic `env.py`, with foreign keys off during SQLite table rebuilds and checked afterwards |
-| `jigkit.logging` | — | stream and rotating file handlers, a level that changes at runtime, credential-carrying HTTP client loggers kept quiet |
+| `jigkit.logging` | — | `configure_logging(settings)`: the stream and a file in the data directory that starts afresh daily or at a size cap, is compressed, and is kept for a year within a total budget (`jigkit.logrotate`); a level that changes at runtime; credential-carrying HTTP client loggers kept quiet |
 | `jigkit.healthcheck` | — | `python -m jigkit.healthcheck URL --expect database=connected`, a container health probe |
 | `jigkit.secrets` | — | `load_or_create_secret`, a generated secret kept owner-only in the data directory |
 | `jigkit.sinks` | — | `Point` (timestamp with an explicit precision), `Outcome`, the `Sink` protocol, the neutral spooled form |

@@ -2,7 +2,11 @@
 
 Two destinations. The stream is what ``docker logs`` shows. The file survives the container
 being recreated; it belongs in the mounted data directory, so it can be read from the host, and
-it rotates, because nothing else rotates a file inside a container.
+it rotates (``jigkit.logrotate``), because nothing else rotates a file inside a container: daily
+or at a size cap, compressed, kept for a retention period within a total budget.
+
+One file per process: rotation renames and removes files, which a second process writing the same
+file would not see. A second long-running process passes its own ``name``.
 
 The level can change at runtime, because the moment DEBUG is needed is the moment something is
 failing, and restarting to get it loses whatever state was interesting.
@@ -12,17 +16,25 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from jigkit.logrotate import DailyRotatingFileHandler
+
+if TYPE_CHECKING:
+    from jigkit.settings import AppSettings
 
 FORMAT = "%(asctime)s %(levelname)-7s %(name)s %(message)s"
 
 #: The levels an application offers to choose from.
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
-#: Five files of five megabytes.
-MAX_BYTES = 5 * 1024 * 1024
-BACKUP_COUNT = 5
+#: A new file at this size, if the day has not ended first.
+MAX_BYTES = 10 * 1024 * 1024
+#: How long finished files are kept, and how much all of the files may take together.
+RETENTION_DAYS = 365
+BUDGET_BYTES = 100 * 1024 * 1024
+MEGABYTE = 1024 * 1024
 
 #: Loggers that hold a level of their own and so are set alongside the root; uvicorn gives its
 #: access and error loggers one, and raising the root alone would leave them where they were.
@@ -40,20 +52,38 @@ _MARKER = "_jigkit_handler"
 
 
 def configure_logging(
-    level: str = "INFO",
+    level: str | AppSettings = "INFO",
     *,
     log_file: Path | None = None,
+    name: str | None = None,
     quiet: Iterable[str] = QUIET,
     max_bytes: int = MAX_BYTES,
-    backup_count: int = BACKUP_COUNT,
+    retention_days: int = RETENTION_DAYS,
+    budget_bytes: int = BUDGET_BYTES,
+    timezone: str = "UTC",
 ) -> Path | None:
-    """Install the stream handler, and the rotating file handler when ``log_file`` is given.
+    """Install the stream handler, and the rotating file handler when there is a file.
+
+    Given the application's settings, the level, the file and its limits and time zone come from
+    them; otherwise from the keywords, with a file only when ``log_file`` is given. ``name``
+    writes ``<name>.log`` beside the file instead, for a second long-running process.
 
     Idempotent: calling it again replaces the handlers it installed rather than adding more.
     Returns the file's path, or None when there is no file or it could not be opened. An
     unwritable data directory does not stop the application, since the stream still carries
     everything.
     """
+    if not isinstance(level, str):
+        settings = level
+        level = settings.log_level
+        log_file = settings.resolved_log_file
+        max_bytes = settings.log_max_mb * MEGABYTE
+        retention_days = settings.log_retention_days
+        budget_bytes = settings.log_budget_mb * MEGABYTE
+        timezone = settings.timezone
+    if log_file is not None and name is not None:
+        log_file = log_file.with_name(f"{name}.log")
+
     quiet = tuple(quiet)
     apply_level(level, quiet=quiet)
 
@@ -72,8 +102,12 @@ def configure_logging(
         return None
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            log_file, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
+        file_handler = DailyRotatingFileHandler(
+            log_file,
+            max_bytes=max_bytes,
+            retention_days=retention_days,
+            budget_bytes=budget_bytes,
+            timezone=timezone,
         )
     except OSError:
         logging.getLogger(__name__).warning(

@@ -29,6 +29,7 @@ python/src/jigkit/
   models.py        Base (naming convention), UtcDateTime, TimestampMixin
   migrations.py    run_migrations(): the whole of an application's alembic/env.py
   logging.py       configure_logging(), apply_level()
+  logrotate.py     DailyRotatingFileHandler: daily or at a size cap, gzip, retention and budget
   healthcheck.py   python -m jigkit.healthcheck URL --expect KEY=VALUE
   secrets.py       load_or_create_secret()
   sinks.py         Point (timestamp + explicit precision), Outcome, Sink, dump/load_points
@@ -60,6 +61,7 @@ template/          a new application (backend, frontend, Dockerfile, CI); *.jinj
                    rendered. bin/check-template.sh renders one and runs its make check and image
 bin/               every script the Makefile and CI run that is jigkit's own
 devtools.toml      the shared scripts fetched from jmerhar/devtools into .devtools/ (gitignored)
+docs/ideas/        possible later additions, written up but not built
 ```
 
 ## Things worth knowing

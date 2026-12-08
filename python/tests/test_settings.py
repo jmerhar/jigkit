@@ -158,3 +158,30 @@ class TestDatabaseUrl:
         url = "postgresql+asyncpg://db/app"
 
         assert AppSettings(database_url=url).resolved_database_url == url
+
+
+class TestLogFile:
+    def test_defaults_to_the_subclass_file_in_the_data_directory(self, tmp_path: Path) -> None:
+        class Named(AppSettings):
+            log_filename = "named.log"
+
+        assert Named(data_dir=tmp_path).resolved_log_file == tmp_path / "logs" / "named.log"
+
+    def test_log_file_overrides_it_and_log_to_file_turns_it_off(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("LOG_FILE", str(tmp_path / "elsewhere.log"))
+        assert AppSettings().resolved_log_file == tmp_path / "elsewhere.log"
+
+        monkeypatch.setenv("LOG_TO_FILE", "false")
+        assert AppSettings().resolved_log_file is None
+
+    def test_the_limits_default_and_must_be_positive(self) -> None:
+        settings = AppSettings()
+        assert (settings.log_max_mb, settings.log_retention_days, settings.log_budget_mb) == (
+            10,
+            365,
+            100,
+        )
+        with pytest.raises(ValidationError):
+            AppSettings(log_budget_mb=0)

@@ -487,6 +487,32 @@ class TestSideServer:
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
                 await client.post("/hook")
 
+    async def test_uvicorns_logs_reach_the_applications_log_file(self, tmp_path: Path) -> None:
+        import logging
+
+        from jigkit.logging import configure_logging
+
+        root = logging.getLogger()
+        handlers, level = list(root.handlers), root.level
+        log_file = configure_logging(AppSettings(data_dir=tmp_path))
+        side = SideServer(self.side_app(), AppSettings(), port=0, host="127.0.0.1")
+        try:
+            await side.start()
+            async with httpx.AsyncClient() as client:
+                await client.post(f"http://127.0.0.1:{side.port}/hook")
+            await side.stop()
+        finally:
+            for handler in [h for h in root.handlers if h not in handlers]:
+                root.removeHandler(handler)
+                handler.close()
+            root.setLevel(level)
+
+        assert log_file is not None
+        written = log_file.read_text()
+        assert '"POST /hook HTTP/1.1" 200' in written
+        assert "uvicorn.access" in written
+        assert "uvicorn.error" in written
+
     async def test_believes_forwarded_headers_only_from_the_configured_proxies(self) -> None:
         trusted = SideServer(
             self.side_app(), AppSettings(forwarded_allow_ips="127.0.0.1"), port=0, host="127.0.0.1"

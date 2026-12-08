@@ -32,13 +32,15 @@ class AppSettings(BaseSettings):
     """The settings every application shares.
 
     Subclass it and add fields. Set ``database_filename`` on the subclass to name the SQLite file
-    the default database URL points at.
+    the default database URL points at, and ``log_filename`` to name the log file.
     """
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
     #: The SQLite file inside ``data_dir`` that :attr:`resolved_database_url` defaults to.
     database_filename: ClassVar[str] = "app.db"
+    #: The log file inside ``data_dir/logs`` that :attr:`resolved_log_file` defaults to.
+    log_filename: ClassVar[str] = "app.log"
 
     #: Where all mutable state lives: the database, generated keys, logs, uploads. One directory
     #: means a deployment has exactly one thing to persist and back up.
@@ -50,6 +52,17 @@ class AppSettings(BaseSettings):
     database_url: str | None = None
 
     log_level: str = "INFO"
+    #: Whether the log is also written to a rotating file (``jigkit.logging``), which survives the
+    #: container being recreated.
+    log_to_file: bool = True
+    #: Overrides the default log file in ``data_dir/logs``; read from ``LOG_FILE``.
+    log_path: Path | None = Field(None, validation_alias=AliasChoices("LOG_FILE", "log_path"))
+    #: The size, in megabytes, at which the log file starts afresh before the day ends.
+    log_max_mb: int = Field(10, ge=1)
+    #: How many days of finished log files are kept.
+    log_retention_days: int = Field(365, ge=1)
+    #: The megabytes all log files together may take; the oldest go first.
+    log_budget_mb: int = Field(100, ge=1)
 
     #: The address people open the application at, behind its reverse proxy.
     public_url: str | None = None
@@ -133,6 +146,13 @@ class AppSettings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite+aiosqlite:///{self.data_dir / self.database_filename}"
+
+    @property
+    def resolved_log_file(self) -> Path | None:
+        """The log file, defaulting to ``log_filename`` in ``data_dir/logs``; None without one."""
+        if not self.log_to_file:
+            return None
+        return self.log_path or self.data_dir / "logs" / self.log_filename
 
     @property
     def zone(self) -> ZoneInfo:

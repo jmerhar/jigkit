@@ -4,6 +4,27 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+### Added
+
+- `jigkit.logrotate.DailyRotatingFileHandler`: a log file that starts afresh at local midnight or
+  at a size cap, compresses each finished file (`app.2026-12-08.log.gz`), and removes finished
+  files past a retention period or while all of them exceed a total budget.
+- `AppSettings` names a log file in the data directory, `data_dir/logs/<log_filename>`, with
+  `LOG_FILE`, `LOG_TO_FILE`, `LOG_MAX_MB` (10), `LOG_RETENTION_DAYS` (365) and `LOG_BUDGET_MB`
+  (100).
+- `configure_logging(settings)` takes the level, the file, its limits and the time zone from the
+  settings, and `name=` gives a second long-running process a file of its own.
+
+### Changed
+
+- `configure_logging`'s file rotates with `DailyRotatingFileHandler`: daily or at 10 MB, kept a
+  year within 100 MB, unless told otherwise.
+
+### Removed
+
+- `configure_logging`'s `backup_count`, and `BACKUP_COUNT`; `retention_days` and `budget_bytes`
+  bound the files instead.
+
 ## 0.24.0 — 2026-12-08
 
 ### Added

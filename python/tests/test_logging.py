@@ -13,6 +13,8 @@ from jigkit.logging import (
     configure_logging,
     resolve_level,
 )
+from jigkit.logrotate import DailyRotatingFileHandler
+from jigkit.settings import AppSettings
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +64,37 @@ class TestConfigureLogging:
 
         assert configure_logging("INFO", log_file=blocker / "app.log") is None
         assert len(_ours()) == 1
+
+
+class TestFromSettings:
+    def test_takes_the_file_its_limits_and_the_zone_from_the_settings(self, tmp_path: Path) -> None:
+        settings = AppSettings(
+            data_dir=tmp_path,
+            log_level="DEBUG",
+            log_max_mb=2,
+            log_retention_days=7,
+            log_budget_mb=3,
+            TZ="Europe/Lisbon",
+        )
+
+        assert configure_logging(settings) == tmp_path / "logs" / "app.log"
+        (file_handler,) = [h for h in _ours() if isinstance(h, DailyRotatingFileHandler)]
+        assert (file_handler.max_bytes, file_handler.retention_days, file_handler.budget_bytes) == (
+            2 * 1024 * 1024,
+            7,
+            3 * 1024 * 1024,
+        )
+        assert str(file_handler.zone) == "Europe/Lisbon"
+        assert logging.getLogger().level == logging.DEBUG
+
+    def test_a_second_process_writes_its_own_file(self, tmp_path: Path) -> None:
+        assert configure_logging(AppSettings(data_dir=tmp_path), name="worker") == (
+            tmp_path / "logs" / "worker.log"
+        )
+
+    def test_logs_to_the_stream_only_when_told_to(self, tmp_path: Path) -> None:
+        assert configure_logging(AppSettings(data_dir=tmp_path, log_to_file=False)) is None
+        assert [type(h) for h in _ours()] == [logging.StreamHandler]
 
 
 class TestLevels:
