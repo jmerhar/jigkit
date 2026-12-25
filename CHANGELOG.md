@@ -17,6 +17,18 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
   migrations' head, for a process that leaves running them to another; a database that does not
   exist yet, or has no version table, is not current. `wait_for_current_schema` checks until it
   is, up to a timeout.
+- `session_scope(factory, write=True)`: on SQLite the transaction begins with `BEGIN IMMEDIATE`,
+  taking the write lock up front, so a transaction that reads and then writes waits for another
+  process's write under the busy timeout instead of failing with "database is locked". Other
+  backends begin as usual.
+
+### Changed
+
+- SQLite engines from `create_engine` begin and end their transactions through SQLAlchemy, with
+  the driver's own transaction handling off, so `begin_nested()` savepoints roll back and commit
+  as documented.
+- The template's `get_db` begins every request but GET, HEAD and OPTIONS as a writing
+  transaction.
 
 ## 0.25.1 — 2026-12-08
 

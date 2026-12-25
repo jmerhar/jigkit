@@ -51,9 +51,18 @@ def get_services(request: Request) -> Services:
     return request.app.state.services
 
 
+#: Methods that change nothing; any other request's transaction takes the write lock up front.
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
-    """A session for one request, committed when the handler succeeds and rolled back if not."""
-    async with session_scope(get_services(request).sessionmaker) as session:
+    """A session for one request, committed when the handler succeeds and rolled back if not.
+
+    A request that may change something begins as a writing transaction, so on SQLite it waits
+    for another process's write instead of failing with "database is locked" after reading.
+    """
+    write = request.method not in SAFE_METHODS
+    async with session_scope(get_services(request).sessionmaker, write=write) as session:
         yield session
 
 

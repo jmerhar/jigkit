@@ -25,7 +25,8 @@ value came from. Name another project only by linking its public repository.
 ```
 python/src/jigkit/
   settings.py      AppSettings: blank = unset, X / X_FILE secrets, TZ, database URL
-  db.py            async engine with SQLite pragmas, session factory, session_scope
+  db.py            async engine with SQLite pragmas and SQLAlchemy-begun transactions, session
+                   factory, session_scope(write=)
   models.py        Base (naming convention), UtcDateTime, TimestampMixin
   migrations.py    run_migrations(): the whole of an application's alembic/env.py;
                    schema_is_current(), wait_for_current_schema()
@@ -82,6 +83,12 @@ docs/ideas/        possible later additions, written up but not built
   to stamp on arrival, which would record when a backlog was replayed.
 - **`load_points` also reads the four-element form, in seconds**, which spools written before
   points carried a precision still hold.
+- **A transaction that will write uses `session_scope(factory, write=True)` (`BEGIN IMMEDIATE`)
+  on SQLite.** A plain transaction that reads and then writes fails at once with "database is
+  locked" when another connection, such as a worker process, committed after its read: SQLite
+  cannot move its snapshot forward, and the busy timeout does not apply to that. Taking the
+  write lock at the start makes it wait under the busy timeout instead. The template's `get_db`
+  does this for every request but GET, HEAD and OPTIONS.
 - **Session cookies never read X-Forwarded-Proto themselves.** The Secure flag follows the
   request's scheme, which uvicorn sets from a proxy it believes (`FORWARDED_ALLOW_IPS`); reading
   the header directly would let any client choose it.

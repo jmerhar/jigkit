@@ -1,10 +1,12 @@
 """The engine's backend setup and the transaction boundary."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from jigkit.db import create_engine, create_sessionmaker, is_sqlite, session_scope
@@ -33,6 +35,18 @@ class TestEngine:
             timeout = (await connection.execute(text("PRAGMA busy_timeout"))).scalar_one()
 
         assert (foreign_keys, journal, timeout) == (1, "wal", 5000)
+
+    async def test_sqlite_driver_leaves_transactions_to_sqlalchemy(
+        self, engine: AsyncEngine
+    ) -> None:
+        async with engine.connect() as connection:
+            raw = await connection.get_raw_connection()
+            driver_level = raw.dbapi_connection.isolation_level
+            level = await connection.get_isolation_level()
+
+        # The driver begins nothing itself, while SQLAlchemy still sees SQLite's own level.
+        assert driver_level is None
+        assert level == "SERIALIZABLE"
 
     async def test_other_backends_pre_ping_their_connections(self) -> None:
         # Building the engine opens no connection, so no server is needed.
@@ -91,3 +105,98 @@ class TestSessionScope:
 
         assert factory.kw["expire_on_commit"] is False
         assert factory.kw["autoflush"] is False
+
+
+@pytest.fixture
+async def other(tmp_path: Path, engine: AsyncEngine) -> AsyncIterator[AsyncEngine]:
+    """A second engine on ``engine``'s file, as a second process would open it."""
+    other = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    yield other
+    await other.dispose()
+
+
+async def _insert(engine: AsyncEngine, name: str) -> None:
+    async with session_scope(create_sessionmaker(engine)) as session:
+        await session.execute(text("INSERT INTO items VALUES (:name)"), {"name": name})
+
+
+class TestConcurrentWriters:
+    async def test_a_plain_transaction_overtaken_after_its_read_cannot_write(
+        self, engine: AsyncEngine, other: AsyncEngine
+    ) -> None:
+        # Why write=True exists: SQLite cannot move a reader's snapshot past another
+        # connection's commit, and fails at once rather than waiting.
+        with pytest.raises(OperationalError, match="database is locked"):
+            async with session_scope(create_sessionmaker(engine)) as session:
+                await session.execute(text("SELECT count(*) FROM items"))
+                await _insert(other, "overtaking")
+                await session.execute(text("INSERT INTO items VALUES ('late')"))
+
+        assert await _count(engine) == 1
+
+    async def test_a_writing_transaction_takes_the_write_lock_when_it_begins(
+        self, engine: AsyncEngine, other: AsyncEngine
+    ) -> None:
+        async with session_scope(create_sessionmaker(engine), write=True) as session:
+            # Nothing has run in the session yet, and still the other writer has to wait.
+            waiting = asyncio.create_task(_insert(other, "after"))
+            await asyncio.sleep(0.3)
+            assert not waiting.done()
+            await session.execute(text("INSERT INTO items VALUES ('first')"))
+        await waiting
+
+        assert await _count(engine) == 2
+
+    async def test_writing_transactions_that_read_first_all_succeed(
+        self, engine: AsyncEngine, other: AsyncEngine
+    ) -> None:
+        async def read_then_write(target: AsyncEngine, number: int) -> None:
+            async with session_scope(create_sessionmaker(target), write=True) as session:
+                count = (await session.execute(text("SELECT count(*) FROM items"))).scalar_one()
+                await asyncio.sleep(0.01)
+                await session.execute(
+                    text("INSERT INTO items VALUES (:name)"), {"name": f"{number}:{count}"}
+                )
+
+        await asyncio.gather(*(read_then_write(engine if n % 2 else other, n) for n in range(8)))
+
+        async with engine.connect() as connection:
+            names = (await connection.execute(text("SELECT name FROM items"))).scalars().all()
+        # Each saw every write before its own: the counts it read are 0 to 7, once each.
+        assert sorted(int(name.split(":")[1]) for name in names) == list(range(8))
+
+
+class TestSavepoints:
+    @pytest.fixture
+    async def things(self, engine: AsyncEngine) -> AsyncEngine:
+        """``engine`` with a table whose primary key a second insert can collide with."""
+        async with engine.begin() as connection:
+            await connection.execute(text("CREATE TABLE things (id INTEGER PRIMARY KEY)"))
+        return engine
+
+    async def test_a_failed_savepoint_rolls_back_alone(self, things: AsyncEngine) -> None:
+        async with session_scope(create_sessionmaker(things)) as session:
+            await session.execute(text("INSERT INTO things VALUES (1)"))
+            with pytest.raises(IntegrityError):
+                async with session.begin_nested():
+                    await session.execute(text("INSERT INTO things VALUES (2)"))
+                    await session.execute(text("INSERT INTO things VALUES (1)"))
+            await session.execute(text("INSERT INTO things VALUES (3)"))
+
+        assert await _ids(things) == [1, 3]
+
+    async def test_a_released_savepoint_is_undone_with_its_transaction(
+        self, things: AsyncEngine
+    ) -> None:
+        with pytest.raises(ValueError):
+            async with session_scope(create_sessionmaker(things)) as session:
+                async with session.begin_nested():
+                    await session.execute(text("INSERT INTO things VALUES (1)"))
+                raise ValueError("boom")
+
+        assert await _ids(things) == []
+
+
+async def _ids(engine: AsyncEngine) -> list[int]:
+    async with engine.connect() as connection:
+        return list((await connection.execute(text("SELECT id FROM things"))).scalars())

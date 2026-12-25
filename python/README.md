@@ -11,7 +11,7 @@ pip install "jigkit[db]"
 | Module | Extra | What it gives an application |
 |---|---|---|
 | `jigkit.settings` | — | `AppSettings`: blank environment values mean unset, `X` or `X_FILE` for secrets (never both), a validated `TZ`, a data directory |
-| `jigkit.db` | `db` | an async engine with SQLite's pragmas (foreign keys, WAL, busy timeout), a session factory, a commit-or-roll-back `session_scope` |
+| `jigkit.db` | `db` | an async engine with SQLite's pragmas (foreign keys, WAL, busy timeout) and working savepoints, a session factory, a commit-or-roll-back `session_scope` whose `write=True` takes SQLite's write lock up front |
 | `jigkit.models` | `db` | a declarative `Base` with deterministic constraint names, `UtcDateTime`, `TimestampMixin` |
 | `jigkit.migrations` | `db` | the whole of an Alembic `env.py`, with foreign keys off during SQLite table rebuilds and checked afterwards; `schema_is_current`, for a worker that waits for another process's migrations |
 | `jigkit.crypto` | `crypto`, `db` | `EncryptedText`: a text column stored encrypted, with its key in an owner-only file in the data directory (`Vault`) |
