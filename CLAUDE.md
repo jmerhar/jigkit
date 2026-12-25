@@ -27,7 +27,9 @@ python/src/jigkit/
   settings.py      AppSettings: blank = unset, X / X_FILE secrets, TZ, database URL
   db.py            async engine with SQLite pragmas, session factory, session_scope
   models.py        Base (naming convention), UtcDateTime, TimestampMixin
-  migrations.py    run_migrations(): the whole of an application's alembic/env.py
+  migrations.py    run_migrations(): the whole of an application's alembic/env.py;
+                   schema_is_current(), wait_for_current_schema()
+  crypto.py        Vault, EncryptedText: text columns encrypted at rest (extra crypto)
   logging.py       configure_logging(), apply_level()
   logrotate.py     DailyRotatingFileHandler: daily or at a size cap, gzip, retention and budget
   healthcheck.py   python -m jigkit.healthcheck URL --expect KEY=VALUE

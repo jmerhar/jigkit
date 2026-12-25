@@ -2,6 +2,22 @@
 
 All notable changes to jigkit are recorded here. The Python and npm packages share one version.
 
+## Unreleased
+
+### Added
+
+- `jigkit.crypto` (extra `crypto`): `EncryptedText(vault)`, a text column stored as Fernet
+  ciphertext and read back as the string written, `None` staying NULL. A `Vault` is created at
+  import time and given its key at startup with `vault.load(path)`, which keeps an owner-only
+  secret in the data directory through `load_or_create_secret` and derives the key from it with
+  HKDF-SHA256; earlier secrets passed after it still decrypt. A value that no key decrypts raises
+  `DecryptionError`, and a vault used before it has a key raises `VaultNotConfiguredError`.
+  Migrations render the column as `sa.Text()`.
+- `jigkit.migrations.schema_is_current(url, script_location)`: whether a database is at its
+  migrations' head, for a process that leaves running them to another; a database that does not
+  exist yet, or has no version table, is not current. `wait_for_current_schema` checks until it
+  is, up to a timeout.
+
 ## 0.25.1 — 2026-12-08
 
 ### Fixed

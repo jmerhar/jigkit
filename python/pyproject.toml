@@ -57,6 +57,11 @@ web = [
 notify = [
     "apprise>=1.9",
 ]
+# Text columns encrypted at rest (jigkit.crypto), with a key file in the data directory; they
+# also need `db`.
+crypto = [
+    "cryptography>=49",
+]
 # Logging people in: password hashes, the login throttle and the session cookie. Database
 # sessions (jigkit.auth.sessions) also need `db`.
 auth = [
@@ -74,7 +79,7 @@ testing = [
 ]
 # Everything this repository's own checks need.
 dev = [
-    "jigkit[auth,db,heartbeat,influx,notify,passkeys,testing,web]",
+    "jigkit[auth,crypto,db,heartbeat,influx,notify,passkeys,testing,web]",
     "httpx>=0.28",
     "pytest-cov>=7.1",
     "ruff>=0.16",

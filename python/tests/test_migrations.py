@@ -12,7 +12,12 @@ from alembic.config import Config
 from conftest import SAMPLE_APP
 from sqlalchemy import Column, Integer, MetaData, PickleType, Table
 
-from jigkit.migrations import _ensure_sqlite_directory, render_item
+from jigkit.migrations import (
+    _ensure_sqlite_directory,
+    render_item,
+    schema_is_current,
+    wait_for_current_schema,
+)
 from jigkit.models import NAMING_CONVENTION, UtcDateTime
 from jigkit.testing.migrations import (
     MigrationProject,
@@ -110,6 +115,82 @@ class TestRunMigrations:
         _ensure_sqlite_directory(url)
 
         assert list(tmp_path.iterdir()) == []
+
+
+def sample_url(data_dir: Path) -> str:
+    """The sample application's database in ``data_dir``."""
+    return f"sqlite+aiosqlite:///{data_dir / 'sample.db'}"
+
+
+class TestSchemaIsCurrent:
+    SCRIPTS = SAMPLE_APP / "alembic"
+
+    async def test_a_database_that_does_not_exist_is_not_current(self, data_dir: Path) -> None:
+        assert await schema_is_current(sample_url(data_dir), self.SCRIPTS) is False
+        assert not (data_dir / "sample.db").exists()
+
+    async def test_a_database_without_migrations_is_not_current(self, data_dir: Path) -> None:
+        sqlite3.connect(data_dir / "sample.db").close()
+
+        assert await schema_is_current(sample_url(data_dir), self.SCRIPTS) is False
+
+    async def test_an_in_memory_database_is_not_current(self) -> None:
+        assert await schema_is_current("sqlite+aiosqlite://", str(self.SCRIPTS)) is False
+
+    async def test_an_upgraded_database_is_current(self, data_dir: Path) -> None:
+        PROJECT.alembic(data_dir, "upgrade", "head")
+
+        assert await schema_is_current(sample_url(data_dir), self.SCRIPTS) is True
+
+    async def test_a_database_one_revision_behind_is_not_current(
+        self, data_dir: Path, tmp_path: Path
+    ) -> None:
+        PROJECT.alembic(data_dir, "upgrade", "head")
+        project = copy_project(tmp_path / "project")
+        add_migration(project, "0002", "0001", "pass")
+        scripts = project.directory / "alembic"
+
+        assert await schema_is_current(sample_url(data_dir), scripts) is False
+        project.alembic(data_dir, "upgrade", "head")
+        assert await schema_is_current(sample_url(data_dir), scripts) is True
+
+    async def test_a_database_ahead_of_the_code_is_not_current(
+        self, data_dir: Path, tmp_path: Path
+    ) -> None:
+        project = copy_project(tmp_path / "project")
+        add_migration(project, "0002", "0001", "pass")
+        project.alembic(data_dir, "upgrade", "head")
+
+        assert await schema_is_current(sample_url(data_dir), self.SCRIPTS) is False
+
+
+class TestWaitForCurrentSchema:
+    SCRIPTS = SAMPLE_APP / "alembic"
+
+    async def test_returns_at_once_when_current(self, data_dir: Path) -> None:
+        PROJECT.alembic(data_dir, "upgrade", "head")
+
+        await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=0)
+
+    async def test_waits_for_the_migrations(
+        self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        answers = iter([False, False, True])
+
+        async def current(url: str, script_location: Path) -> bool:  # noqa: ARG001
+            return next(answers)
+
+        monkeypatch.setattr("jigkit.migrations.schema_is_current", current)
+
+        await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=5, interval=0)
+
+        assert next(answers, None) is None
+
+    async def test_gives_up_after_the_timeout(self, data_dir: Path) -> None:
+        with pytest.raises(TimeoutError, match="not at the migrations' head after 0.05s"):
+            await wait_for_current_schema(
+                sample_url(data_dir), self.SCRIPTS, timeout=0.05, interval=0.01
+            )
 
 
 class TestModelsMatch:

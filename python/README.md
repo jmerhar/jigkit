@@ -13,7 +13,8 @@ pip install "jigkit[db]"
 | `jigkit.settings` | — | `AppSettings`: blank environment values mean unset, `X` or `X_FILE` for secrets (never both), a validated `TZ`, a data directory |
 | `jigkit.db` | `db` | an async engine with SQLite's pragmas (foreign keys, WAL, busy timeout), a session factory, a commit-or-roll-back `session_scope` |
 | `jigkit.models` | `db` | a declarative `Base` with deterministic constraint names, `UtcDateTime`, `TimestampMixin` |
-| `jigkit.migrations` | `db` | the whole of an Alembic `env.py`, with foreign keys off during SQLite table rebuilds and checked afterwards |
+| `jigkit.migrations` | `db` | the whole of an Alembic `env.py`, with foreign keys off during SQLite table rebuilds and checked afterwards; `schema_is_current`, for a worker that waits for another process's migrations |
+| `jigkit.crypto` | `crypto`, `db` | `EncryptedText`: a text column stored encrypted, with its key in an owner-only file in the data directory (`Vault`) |
 | `jigkit.logging` | — | `configure_logging(settings)`: the stream and a file in the data directory that starts afresh daily or at a size cap, is compressed, and is kept for a year within a total budget (`jigkit.logrotate`); a level that changes at runtime; credential-carrying HTTP client loggers kept quiet |
 | `jigkit.healthcheck` | — | `python -m jigkit.healthcheck URL --expect database=connected`, a container health probe |
 | `jigkit.secrets` | — | `load_or_create_secret`, a generated secret kept owner-only in the data directory |

@@ -11,16 +11,25 @@ An application's env.py becomes::
 
 Migrations run through jigkit's own engine, so ``alembic upgrade head`` and the running
 application can never disagree about which database is meant or how it is connected to.
+
+A second process that leaves the migrations to another, such as a worker beside a web server,
+checks the schema is current before it starts with :func:`schema_is_current` or
+:func:`wait_for_current_schema`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
+import time
 from logging.config import fileConfig
 from pathlib import Path
 from typing import Any
 
 from alembic import context
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, MetaData, event
 from sqlalchemy.engine import make_url
 
@@ -29,16 +38,26 @@ from .models import UtcDateTime
 
 
 def render_item(obj_type: str, obj: object, autogen_context: Any) -> str | bool:  # noqa: ARG001
-    """Render :class:`~jigkit.models.UtcDateTime` as the plain ``DateTime`` it is built on.
+    """Render jigkit's column types as the plain types they are built on.
 
-    A migration has to keep running years later, and one that imports an application class stops
-    working when that class moves. At the DDL level the type is exactly ``sa.DateTime()``.
+    :class:`~jigkit.models.UtcDateTime` renders as ``sa.DateTime()`` and
+    :class:`~jigkit.crypto.EncryptedText` as ``sa.Text()``. A migration has to keep running years
+    later, and one that imports an application or library class stops working when that class
+    moves. At the DDL level each type is exactly its plain counterpart.
+
+    ``jigkit.crypto`` is looked up among the loaded modules rather than imported: it needs the
+    ``crypto`` extra, and while it is not loaded no column can be an ``EncryptedText``.
 
     Everything else returns False, Alembic's "use the default rendering"; None would render the
     item as an empty string.
     """
-    if obj_type == "type" and isinstance(obj, UtcDateTime):
+    if obj_type != "type":
+        return False
+    if isinstance(obj, UtcDateTime):
         return "sa.DateTime()"
+    crypto = sys.modules.get("jigkit.crypto")
+    if crypto is not None and isinstance(obj, crypto.EncryptedText):
+        return "sa.Text()"
     return False
 
 
@@ -109,11 +128,19 @@ def _without_foreign_keys(dbapi_connection: Any, _record: object) -> None:
         cursor.close()
 
 
-def _ensure_sqlite_directory(url: str) -> None:
-    """Create the directory a SQLite file lives in, which SQLite will not do itself."""
+def _sqlite_file(url: str) -> Path | None:
+    """The file the SQLite database at ``url`` lives in; None in memory or for a URI filename."""
     database = make_url(url).database
     if database and database != ":memory:" and not database.startswith("file:"):
-        Path(database).parent.mkdir(parents=True, exist_ok=True)
+        return Path(database)
+    return None
+
+
+def _ensure_sqlite_directory(url: str) -> None:
+    """Create the directory a SQLite file lives in, which SQLite will not do itself."""
+    database = _sqlite_file(url)
+    if database is not None:
+        database.parent.mkdir(parents=True, exist_ok=True)
 
 
 async def _run_online(url: str, metadata: MetaData) -> None:
@@ -129,3 +156,54 @@ async def _run_online(url: str, metadata: MetaData) -> None:
             await connection.run_sync(_run, metadata)
     finally:
         await engine.dispose()
+
+
+async def schema_is_current(url: str, script_location: str | os.PathLike[str]) -> bool:
+    """Whether the database at ``url`` is at the head revision of the migrations.
+
+    ``script_location`` is the Alembic script directory, the ``script_location`` of the
+    application's alembic.ini (``alembic`` in a container whose working directory holds it). The
+    database's revisions must be exactly the script directory's heads, so one that is behind, or
+    ahead of the code checking it, is not current.
+
+    A SQLite file that does not exist yet, or a database without Alembic's version table, is not
+    current; the file is not created. Any other failure to connect raises.
+    """
+    heads = set(ScriptDirectory(os.fspath(script_location)).get_heads())
+    database = _sqlite_file(url) if is_sqlite(url) else None
+    if database is not None and not database.exists():
+        return False
+    engine = create_engine(url)
+    try:
+        async with engine.connect() as connection:
+            current = await connection.run_sync(_current_heads)
+    finally:
+        await engine.dispose()
+    return current == heads
+
+
+def _current_heads(connection: Connection) -> set[str]:
+    """The revisions the database on ``connection`` is at; empty without a version table."""
+    return set(MigrationContext.configure(connection).get_current_heads())
+
+
+async def wait_for_current_schema(
+    url: str,
+    script_location: str | os.PathLike[str],
+    *,
+    timeout: float,
+    interval: float = 1.0,
+) -> None:
+    """Return once :func:`schema_is_current`, checking every ``interval`` seconds.
+
+    Raises :class:`TimeoutError` when the schema is still not current after ``timeout`` seconds,
+    so a worker started beside the process that runs the migrations waits for them rather than
+    failing on a race, but does not wait forever for migrations that never ran.
+    """
+    deadline = time.monotonic() + timeout
+    while not await schema_is_current(url, script_location):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"the database schema is not at the migrations' head after {timeout:g}s"
+            )
+        await asyncio.sleep(interval)
