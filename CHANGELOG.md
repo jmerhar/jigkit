@@ -2,7 +2,7 @@
 
 All notable changes to jigkit are recorded here. The Python and npm packages share one version.
 
-## Unreleased
+## 0.26.0 — 2026-12-25
 
 Upgrading: plain SQLite transactions behave as in 0.25.1, left to the sqlite3 driver: each read
 runs on its own and a transaction begins at the first write. Only code that asks for
