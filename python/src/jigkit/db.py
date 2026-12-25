@@ -11,12 +11,14 @@ lock when it begins: ``session_scope(factory, write=True)``.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 from sqlalchemy import Connection, event
 from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -77,6 +79,20 @@ def begin_sqlite_transaction(connection: Connection) -> None:
     """
     write = connection.get_execution_options().get(WRITE_OPTION, False)
     connection.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+
+
+def is_database_locked(error: BaseException) -> bool:
+    """Whether ``error`` is SQLite's "database is locked": a lock it could not take in time.
+
+    That covers another connection holding the write lock past the busy timeout, and a
+    transaction whose snapshot another connection's commit has overtaken (``SQLITE_BUSY`` and
+    its extended codes such as ``SQLITE_BUSY_SNAPSHOT``). Any other error, from any backend, is
+    not.
+    """
+    if not isinstance(error, OperationalError):
+        return False
+    code = getattr(error.orig, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
 
 
 def create_engine(url: str, **kwargs: Any) -> AsyncEngine:

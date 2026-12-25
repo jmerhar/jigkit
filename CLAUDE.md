@@ -88,7 +88,9 @@ docs/ideas/        possible later additions, written up but not built
   locked" when another connection, such as a worker process, committed after its read: SQLite
   cannot move its snapshot forward, and the busy timeout does not apply to that. Taking the
   write lock at the start makes it wait under the busy timeout instead. The template's `get_db`
-  does this for every request but GET, HEAD and OPTIONS.
+  does this for every request but GET, HEAD and OPTIONS. The one write a read-only request can
+  make, `SessionStore.find` extending a session, gives way instead: in a savepoint, skipped
+  when the database is locked, and made by a later request.
 - **Session cookies never read X-Forwarded-Proto themselves.** The Secure flag follows the
   request's scheme, which uvicorn sets from a proxy it believes (`FORWARDED_ALLOW_IPS`); reading
   the header directly would let any client choose it.

@@ -21,12 +21,18 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
   taking the write lock up front, so a transaction that reads and then writes waits for another
   process's write under the busy timeout instead of failing with "database is locked". Other
   backends begin as usual.
+- `jigkit.db.is_database_locked(error)`: whether an error is SQLite's "database is locked",
+  including a transaction overtaken by another connection's commit.
 
 ### Changed
 
 - SQLite engines from `create_engine` begin and end their transactions through SQLAlchemy, with
   the driver's own transaction handling off, so `begin_nested()` savepoints roll back and commit
   as documented.
+- `SessionStore.find` writes a stale session's new expiry at once, in a savepoint, and when the
+  database is locked, as when a read-only request's transaction has been overtaken by another
+  process's write, returns the session unextended for a later request to extend, instead of
+  failing the request when it commits.
 - The template's `get_db` begins every request but GET, HEAD and OPTIONS as a writing
   transaction.
 

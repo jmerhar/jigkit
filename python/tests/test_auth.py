@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,7 +10,8 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI, Request, Response
-from sqlalchemy import ForeignKey, String, func, select
+from sqlalchemy import ForeignKey, String, func, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -250,7 +252,9 @@ class TestSessions:
             assert (await STORE.find(db, token, now=soon)).expires_at == opened
         later = datetime.now(UTC) + timedelta(days=2)
         async with session_scope(factory) as db:
-            await STORE.find(db, token, now=later)
+            extended = await STORE.find(db, token, now=later)
+            assert extended.expires_at == later + timedelta(days=90)
+            assert not db.dirty
         async with session_scope(factory) as db:
             session = await STORE.find(db, token, now=later)
 
@@ -295,3 +299,57 @@ class TestSessions:
             count = (await db.execute(select(func.count()).select_from(AccountSession))).scalar()
 
         assert count == 0
+
+    async def test_a_refresh_that_finds_the_database_locked_gives_way(
+        self, engine: AsyncEngine, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        factory = create_sessionmaker(engine)
+        async with session_scope(factory) as db:
+            token = await STORE.open(db, 1)
+            opened = await STORE.find(db, token)
+            expires_at = opened.expires_at
+        other = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'auth.db'}")
+        later = datetime.now(UTC) + timedelta(days=2)
+        caplog.set_level(logging.DEBUG, logger="jigkit.auth.sessions")
+        try:
+            # A read-only request: its transaction reads, another process commits a write, and
+            # only then is the session found stale and its expiry written.
+            async with session_scope(factory) as db:
+                await db.execute(text("SELECT count(*) FROM test_auth_accounts"))
+                async with session_scope(create_sessionmaker(other)) as writer:
+                    await writer.execute(text("UPDATE test_auth_accounts SET name = 'c'"))
+                session = await STORE.find(db, token, now=later)
+                assert session is not None
+                assert session.expires_at == expires_at
+                name = (await db.execute(text("SELECT name FROM test_auth_accounts"))).scalar()
+        finally:
+            await other.dispose()
+
+        assert name == "a"
+        assert "not extended: the database is locked" in caplog.text
+        async with session_scope(factory) as db:
+            stored = (await db.execute(select(AccountSession.expires_at))).scalar_one()
+            assert stored == expires_at
+            # The next request extends it.
+            assert (await STORE.find(db, token, now=later)).expires_at == later + timedelta(days=90)
+
+    async def test_a_refresh_that_fails_otherwise_raises(
+        self, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        factory = create_sessionmaker(engine)
+        async with session_scope(factory) as db:
+            token = await STORE.open(db, 1)
+        later = datetime.now(UTC) + timedelta(days=2)
+
+        with pytest.raises(OperationalError, match="disk I/O error"):
+            async with session_scope(factory) as db:
+                await db.execute(text("SELECT 1"))
+                real = db.execute
+
+                async def execute(statement, *args, **kwargs):
+                    if getattr(statement, "is_dml", False):
+                        raise OperationalError("UPDATE", {}, Exception("disk I/O error"))
+                    return await real(statement, *args, **kwargs)
+
+                monkeypatch.setattr(db, "execute", execute)
+                await STORE.find(db, token, now=later)

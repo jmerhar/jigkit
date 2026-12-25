@@ -9,7 +9,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from jigkit.db import create_engine, create_sessionmaker, is_sqlite, session_scope
+from jigkit.db import (
+    create_engine,
+    create_sessionmaker,
+    is_database_locked,
+    is_sqlite,
+    session_scope,
+)
 
 
 @pytest.fixture
@@ -126,13 +132,24 @@ class TestConcurrentWriters:
     ) -> None:
         # Why write=True exists: SQLite cannot move a reader's snapshot past another
         # connection's commit, and fails at once rather than waiting.
-        with pytest.raises(OperationalError, match="database is locked"):
+        with pytest.raises(OperationalError, match="database is locked") as raised:
             async with session_scope(create_sessionmaker(engine)) as session:
                 await session.execute(text("SELECT count(*) FROM items"))
                 await _insert(other, "overtaking")
                 await session.execute(text("INSERT INTO items VALUES ('late')"))
 
         assert await _count(engine) == 1
+        assert is_database_locked(raised.value)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ValueError("database is locked"),
+            OperationalError("SELECT 1", {}, Exception("database is locked")),
+        ],
+    )
+    def test_other_errors_are_not_a_locked_database(self, error: Exception) -> None:
+        assert is_database_locked(error) is False
 
     async def test_a_writing_transaction_takes_the_write_lock_when_it_begins(
         self, engine: AsyncEngine, other: AsyncEngine

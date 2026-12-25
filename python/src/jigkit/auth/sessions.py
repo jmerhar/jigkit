@@ -10,20 +10,30 @@ An application declares its session table with :class:`SessionMixin` and its own
 
 The browser keeps the token; the table keeps only its SHA-256, so a copy of the database cannot
 be replayed as logins. Ending a session deletes its row, so logging out really ends it.
+
+Finding a session may extend its expiry, a write inside what is often a read-only request. On
+SQLite that write gives way to other writers: when it cannot take the lock, the session is
+returned unextended and a later request extends it (see :meth:`SessionStore.find`).
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Integer, String, delete, select
+from sqlalchemy import Integer, String, delete, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm.attributes import set_committed_value
 
+from jigkit.db import is_database_locked
 from jigkit.models import UtcDateTime, utcnow
+
+logger = logging.getLogger(__name__)
 
 #: How long a login lasts without being used; each use extends it.
 SESSION_LIFETIME = timedelta(days=90)
@@ -87,7 +97,13 @@ class SessionStore:
         return token
 
     async def find(self, db: AsyncSession, token: str, now: datetime | None = None) -> Any | None:
-        """The live session ``token`` belongs to, its expiry extended once it is stale, or None."""
+        """The live session ``token`` belongs to, its expiry extended once it is stale, or None.
+
+        The extension is written at once, in a savepoint. If the database is locked
+        (:func:`~jigkit.db.is_database_locked`), as when a plain read-only transaction on SQLite
+        has been overtaken by another process's write, the savepoint is rolled back and the
+        session returned as it is: it is still live, and the next request extends it.
+        """
         now = now or utcnow()
         session = (
             await db.execute(select(self.model).where(self.model.token_hash == token_digest(token)))
@@ -95,9 +111,35 @@ class SessionStore:
         if session is None or session.expires_at <= now:
             return None
         if now - session.last_seen_at >= self.refresh:
-            session.last_seen_at = now
-            session.expires_at = now + self.lifetime
+            await self._extend(db, session, now)
         return session
+
+    async def _extend(self, db: AsyncSession, session: Any, now: datetime) -> None:
+        """Write ``session``'s new expiry, or leave it as it is when the database is locked.
+
+        The row is updated with a statement rather than through the object, and the object's
+        values set as already stored, so a rolled-back savepoint leaves nothing on it expired or
+        pending.
+        """
+        expires_at = now + self.lifetime
+        statement = (
+            update(self.model)
+            .where(self.model.id == session.id)
+            .values(last_seen_at=now, expires_at=expires_at)
+            .execution_options(synchronize_session=False)
+        )
+        savepoint = await db.begin_nested()
+        try:
+            await db.execute(statement)
+        except OperationalError as error:
+            await savepoint.rollback()
+            if not is_database_locked(error):
+                raise
+            logger.debug("session %s not extended: the database is locked", session.id)
+            return
+        await savepoint.commit()
+        set_committed_value(session, "last_seen_at", now)
+        set_committed_value(session, "expires_at", expires_at)
 
     async def end(self, db: AsyncSession, token: str) -> None:
         """End the session ``token`` belongs to, if there is one."""
