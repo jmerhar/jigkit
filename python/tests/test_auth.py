@@ -321,6 +321,7 @@ class TestSessions:
                 session = await STORE.find(db, token, now=later)
                 assert session is not None
                 assert session.expires_at == expires_at
+                assert not db.in_nested_transaction()
                 name = (await db.execute(text("SELECT name FROM test_auth_accounts"))).scalar()
         finally:
             await other.dispose()

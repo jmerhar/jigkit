@@ -5,7 +5,7 @@ from jigkit.auth import PasswordTooShort, hash_password, verify_password
 
 from ...auth import SESSIONS
 from .. import cookies
-from ..deps import DbDep, ServicesDep, SessionDep
+from ..deps import DbDep, ServicesDep, SessionDep, read_only
 from ..schemas import LANGUAGES, Me, MeUpdate, PasswordChange
 
 router = APIRouter(prefix="/account", tags=["account"])
@@ -37,6 +37,7 @@ async def change_password(body: PasswordChange, session: SessionDep, db: DbDep) 
 
 
 @router.post("/test-notification", status_code=status.HTTP_204_NO_CONTENT)
+@read_only
 async def test_notification(session: SessionDep, services: ServicesDep) -> None:
     """Send a notification to NOTIFY_URL, to check it arrives."""
     url = services.settings.notify_url

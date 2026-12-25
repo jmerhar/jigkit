@@ -1,5 +1,6 @@
 """jigkit.migrations and the checks in jigkit.testing.migrations, run against the sample app."""
 
+import os
 import shutil
 import sqlite3
 from contextlib import closing
@@ -11,6 +12,7 @@ from alembic import command
 from alembic.config import Config
 from conftest import SAMPLE_APP
 from sqlalchemy import Column, Integer, MetaData, PickleType, Table
+from sqlalchemy.exc import OperationalError
 
 from jigkit.migrations import (
     _ensure_sqlite_directory,
@@ -163,6 +165,44 @@ class TestSchemaIsCurrent:
 
         assert await schema_is_current(sample_url(data_dir), self.SCRIPTS) is False
 
+    async def test_a_database_with_a_head_the_code_lacks_is_not_current(
+        self, data_dir: Path, tmp_path: Path
+    ) -> None:
+        branched = copy_project(tmp_path / "branched")
+        add_migration(branched, "0002a", "0001", "pass")
+        add_migration(branched, "0002b", "0001", "pass")
+        branched.alembic(data_dir, "upgrade", "heads")
+        one = copy_project(tmp_path / "one")
+        add_migration(one, "0002a", "0001", "pass")
+
+        assert await schema_is_current(sample_url(data_dir), one.directory / "alembic") is False
+        assert await schema_is_current(sample_url(data_dir), branched.directory / "alembic")
+
+    async def test_an_ini_file_brings_its_version_locations(
+        self, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = copy_project(tmp_path / "project")
+        ini = project.directory / "alembic.ini"
+        ini.write_text(
+            ini.read_text().replace(
+                "script_location = alembic",
+                "script_location = alembic\n"
+                # Separated by os.pathsep, as the ini's path_separator = os says.
+                f"version_locations = %(here)s/alembic/versions{os.pathsep}%(here)s/more",
+            )
+        )
+        (project.directory / "more").mkdir()
+        add_migration(project, "0002", "0001", "pass")
+        (project.directory / "alembic" / "versions" / "0002.py").rename(
+            project.directory / "more" / "0002.py"
+        )
+        project.alembic(data_dir, "upgrade", "head")
+        # script_location is relative, read from the working directory as Alembic reads it.
+        monkeypatch.chdir(project.directory)
+
+        assert await schema_is_current(sample_url(data_dir), ini) is True
+        assert await schema_is_current(sample_url(data_dir), "alembic") is False
+
 
 class TestWaitForCurrentSchema:
     SCRIPTS = SAMPLE_APP / "alembic"
@@ -185,6 +225,39 @@ class TestWaitForCurrentSchema:
         await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=5, interval=0)
 
         assert next(answers, None) is None
+
+    async def test_keeps_waiting_through_errors_reaching_the_database(
+        self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        answers = iter([OperationalError("SELECT", {}, Exception("locked")), OSError(), True])
+
+        async def current(url: str, script_location: Path) -> bool:  # noqa: ARG001
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr("jigkit.migrations.schema_is_current", current)
+
+        await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=5, interval=0)
+
+        assert next(answers, None) is None
+
+    async def test_gives_up_with_the_last_error_as_the_cause(
+        self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        error = OperationalError("SELECT", {}, Exception("unable to open database file"))
+
+        async def current(url: str, script_location: Path) -> bool:  # noqa: ARG001
+            raise error
+
+        monkeypatch.setattr("jigkit.migrations.schema_is_current", current)
+
+        with pytest.raises(TimeoutError) as raised:
+            await wait_for_current_schema(
+                sample_url(data_dir), self.SCRIPTS, timeout=0.05, interval=0.01
+            )
+        assert raised.value.__cause__ is error
 
     async def test_gives_up_after_the_timeout(self, data_dir: Path) -> None:
         with pytest.raises(TimeoutError, match="not at the migrations' head after 0.05s"):

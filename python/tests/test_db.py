@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from jigkit.db import (
     create_engine,
@@ -126,6 +126,16 @@ async def _insert(engine: AsyncEngine, name: str) -> None:
         await session.execute(text("INSERT INTO items VALUES (:name)"), {"name": name})
 
 
+async def _assert_writer_waits(other: AsyncEngine, session: AsyncSession) -> None:
+    """Prove ``session`` holds the write lock: ``other``'s insert waits until it commits."""
+    waiting = asyncio.create_task(_insert(other, "after"))
+    await asyncio.sleep(0.3)
+    assert not waiting.done()
+    await session.execute(text("INSERT INTO items VALUES ('first')"))
+    await session.commit()
+    await waiting
+
+
 class TestConcurrentWriters:
     async def test_a_plain_transaction_overtaken_after_its_read_cannot_write(
         self, engine: AsyncEngine, other: AsyncEngine
@@ -155,14 +165,43 @@ class TestConcurrentWriters:
         self, engine: AsyncEngine, other: AsyncEngine
     ) -> None:
         async with session_scope(create_sessionmaker(engine), write=True) as session:
-            # Nothing has run in the session yet, and still the other writer has to wait.
-            waiting = asyncio.create_task(_insert(other, "after"))
-            await asyncio.sleep(0.3)
-            assert not waiting.done()
-            await session.execute(text("INSERT INTO items VALUES ('first')"))
-        await waiting
+            # Only a read has run, and still the other writer has to wait.
+            await session.execute(text("SELECT count(*) FROM items"))
+            await _assert_writer_waits(other, session)
+            await session.commit()
+            # A transaction begun after a commit inside the block writes too.
+            await session.execute(text("SELECT count(*) FROM items"))
+            await _assert_writer_waits(other, session)
 
-        assert await _count(engine) == 2
+        assert await _count(engine) == 4
+
+    async def test_autocommit_runs_statements_outside_a_transaction(
+        self, engine: AsyncEngine
+    ) -> None:
+        async with engine.connect() as connection:
+            autocommit = await connection.execution_options(isolation_level="AUTOCOMMIT")
+            await autocommit.exec_driver_sql("VACUUM")
+        # The pooled connection goes back with the driver's transaction handling still off.
+        async with engine.connect() as connection:
+            raw = await connection.get_raw_connection()
+            assert raw.dbapi_connection.isolation_level is None
+
+    async def test_an_autocommit_engine_runs_statements_outside_a_transaction(
+        self, tmp_path: Path
+    ) -> None:
+        engine = create_engine(
+            f"sqlite+aiosqlite:///{tmp_path / 'auto.db'}", isolation_level="AUTOCOMMIT"
+        )
+        try:
+            async with engine.connect() as connection:
+                await connection.exec_driver_sql("VACUUM")
+        finally:
+            await engine.dispose()
+
+    async def test_writing_needs_a_factory_bound_to_one_engine(self) -> None:
+        with pytest.raises(ValueError, match="bound to one engine"):
+            async with session_scope(async_sessionmaker(), write=True):
+                pass
 
     async def test_writing_transactions_that_read_first_all_succeed(
         self, engine: AsyncEngine, other: AsyncEngine

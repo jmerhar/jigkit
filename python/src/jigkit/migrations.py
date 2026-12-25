@@ -28,10 +28,12 @@ from pathlib import Path
 from typing import Any
 
 from alembic import context
+from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, MetaData, event
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 
 from .db import create_engine, is_sqlite
 from .models import UtcDateTime
@@ -162,14 +164,15 @@ async def schema_is_current(url: str, script_location: str | os.PathLike[str]) -
     """Whether the database at ``url`` is at the head revision of the migrations.
 
     ``script_location`` is the Alembic script directory, the ``script_location`` of the
-    application's alembic.ini (``alembic`` in a container whose working directory holds it). The
-    database's revisions must be exactly the script directory's heads, so one that is behind, or
-    ahead of the code checking it, is not current.
+    application's alembic.ini (``alembic`` in a container whose working directory holds it), or
+    the alembic.ini file itself, read as Alembic reads it, which is needed when it sets
+    ``version_locations``. The database's revisions must be exactly the migrations' heads, so one
+    that is behind, or ahead of the code checking it, is not current.
 
     A SQLite file that does not exist yet, or a database without Alembic's version table, is not
     current; the file is not created. Any other failure to connect raises.
     """
-    heads = set(ScriptDirectory(os.fspath(script_location)).get_heads())
+    heads = set(_script_directory(script_location).get_heads())
     database = _sqlite_file(url) if is_sqlite(url) else None
     if database is not None and not database.exists():
         return False
@@ -180,6 +183,14 @@ async def schema_is_current(url: str, script_location: str | os.PathLike[str]) -
     finally:
         await engine.dispose()
     return current == heads
+
+
+def _script_directory(location: str | os.PathLike[str]) -> ScriptDirectory:
+    """The migrations at ``location``: a script directory, or an alembic.ini naming one."""
+    path = Path(location)
+    if path.is_file():
+        return ScriptDirectory.from_config(Config(path))
+    return ScriptDirectory(os.fspath(path))
 
 
 def _current_heads(connection: Connection) -> set[str]:
@@ -198,12 +209,21 @@ async def wait_for_current_schema(
 
     Raises :class:`TimeoutError` when the schema is still not current after ``timeout`` seconds,
     so a worker started beside the process that runs the migrations waits for them rather than
-    failing on a race, but does not wait forever for migrations that never ran.
+    failing on a race, but does not wait forever for migrations that never ran. A database it
+    cannot reach yet, or finds locked, counts as not current; the last such error is the
+    ``TimeoutError``'s cause.
     """
     deadline = time.monotonic() + timeout
-    while not await schema_is_current(url, script_location):
+    last: Exception | None = None
+    while True:
+        try:
+            if await schema_is_current(url, script_location):
+                return
+            last = None
+        except (OperationalError, OSError) as error:
+            last = error
         if time.monotonic() >= deadline:
             raise TimeoutError(
                 f"the database schema is not at the migrations' head after {timeout:g}s"
-            )
+            ) from last
         await asyncio.sleep(interval)

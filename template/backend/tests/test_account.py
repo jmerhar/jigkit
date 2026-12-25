@@ -1,8 +1,30 @@
 """The logged-in user's own account."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import httpx
 from conftest import NOTIFY_URL, PASSWORD
+from fastapi import FastAPI
 from jigkit.testing.notify import RecordingSender
+from sqlalchemy import event
+
+
+@contextmanager
+def begins(app: FastAPI) -> Iterator[list[str]]:
+    """The BEGIN statements the application's database connections run meanwhile."""
+    seen: list[str] = []
+
+    def record(_connection, _cursor, statement, *_args) -> None:
+        if statement.startswith("BEGIN"):
+            seen.append(statement)
+
+    engine = app.state.services.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 async def test_the_name_and_language_can_be_changed(client: httpx.AsyncClient, user) -> None:
@@ -40,6 +62,19 @@ async def test_a_test_notification_goes_to_the_configured_url(
 
     (sent,) = sender.sent
     assert sent.urls == [NOTIFY_URL] and "Ana" in sent.body
+
+
+async def test_a_change_takes_the_write_lock_and_a_test_notification_does_not(
+    app: FastAPI, client: httpx.AsyncClient, user
+) -> None:
+    # Sending waits on the network; holding the write lock meanwhile would stall every writer.
+    with begins(app) as sent:
+        await client.post("/api/account/test-notification")
+    with begins(app) as changed:
+        await client.put("/api/account", json={"name": "Ana", "language": None})
+
+    assert sent == ["BEGIN"]
+    assert changed == ["BEGIN IMMEDIATE"]
 
 
 async def test_a_notification_that_fails_says_so(client, user, sender: RecordingSender) -> None:

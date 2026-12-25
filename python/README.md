@@ -29,7 +29,7 @@ pip install "jigkit[db]"
 | `jigkit.refusals` | — | `NOT_AUTHENTICATED`, `SETUP_REQUIRED`: the `detail` codes the npm package's client knows |
 | `jigkit.retry` | — | `retry_after`: the wait a Retry-After header asks for, as seconds or a date, within bounds |
 | `jigkit.auth` | `auth` | Argon2id passwords, a bounded failed-login throttle, the session cookie |
-| `jigkit.auth.sessions` | `auth`, `db` | logins in the database as hashed, revocable tokens with a sliding expiry, extended without ever failing a read-only request |
+| `jigkit.auth.sessions` | `auth`, `db` | logins in the database as hashed, revocable tokens with a sliding expiry, extended in a savepoint that is skipped, for a later request, when SQLite is locked |
 | `jigkit.auth.invitations` | `auth`, `db` | one-time links, kept as hashes, for someone to choose their own password, for a new account or a reset |
 | `jigkit.auth.passkeys` | `passkeys`, `db` | WebAuthn ceremonies to add a passkey and log in with one, a bounded in-memory challenge store, `PasskeyMixin` |
 | `jigkit.testing` | `testing` | a pytest plugin (`data_dir`, `no_network`), migration checks run through the application's own `env.py`, a recording stand-in HTTP server, and a software passkey authenticator (with `passkeys`) |

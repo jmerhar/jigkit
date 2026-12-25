@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from sqlalchemy import Connection, event
-from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.engine.interfaces import DBAPIConnection, Dialect
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -68,6 +68,36 @@ def leave_transactions_to_sqlalchemy(
     dbapi_connection.isolation_level = None  # type: ignore[attr-defined]
 
 
+def _keep_driver_out_of_transactions(dialect: Dialect) -> None:
+    """Make ``dialect`` leave the driver's isolation level unset after setting a level.
+
+    SQLAlchemy sets the level on a connection given an ``isolation_level`` option, and again when
+    it returns that connection to the pool. For any level but AUTOCOMMIT the sqlite3 dialect
+    sets the driver's level to ``""``, which would turn the driver's own transaction handling
+    back on for every later user of the pooled connection.
+    """
+    set_level = dialect.set_isolation_level
+
+    def set_isolation_level(dbapi_connection: DBAPIConnection, level: Any) -> None:
+        """Set ``level``, then leave the driver's transaction handling off again."""
+        set_level(dbapi_connection, level)
+        dbapi_connection.isolation_level = None  # type: ignore[attr-defined]
+
+    dialect.set_isolation_level = set_isolation_level  # type: ignore[method-assign]
+
+
+def _is_autocommit(connection: Connection) -> bool:
+    """Whether ``connection`` runs under SQLAlchemy's AUTOCOMMIT isolation level.
+
+    Given as an execution option or, failing that, to ``create_engine`` itself, which SQLAlchemy
+    keeps on the dialect as ``_on_connect_isolation_level``.
+    """
+    level = connection.get_execution_options().get("isolation_level")
+    if level is None:
+        level = getattr(connection.dialect, "_on_connect_isolation_level", None)
+    return level == "AUTOCOMMIT"
+
+
 def begin_sqlite_transaction(connection: Connection) -> None:
     """Begin SQLAlchemy's transaction on SQLite, as ``BEGIN IMMEDIATE`` for a writing one.
 
@@ -76,7 +106,12 @@ def begin_sqlite_transaction(connection: Connection) -> None:
     snapshot forward, and the busy timeout does not apply. ``BEGIN IMMEDIATE`` takes the write
     lock first, waiting for it under the busy timeout, so the transaction cannot be overtaken.
     It is used when the connection carries the :data:`WRITE_OPTION` execution option.
+
+    Under the AUTOCOMMIT isolation level nothing is emitted: each statement commits itself, and
+    some, such as VACUUM, cannot run inside a transaction at all.
     """
+    if _is_autocommit(connection):
+        return
     write = connection.get_execution_options().get(WRITE_OPTION, False)
     connection.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
 
@@ -107,6 +142,7 @@ def create_engine(url: str, **kwargs: Any) -> AsyncEngine:
         event.listen(engine.sync_engine, "connect", apply_sqlite_pragmas)
         event.listen(engine.sync_engine, "connect", leave_transactions_to_sqlalchemy)
         event.listen(engine.sync_engine, "begin", begin_sqlite_transaction)
+        _keep_driver_out_of_transactions(engine.sync_engine.dialect)
         return engine
     kwargs.setdefault("pool_pre_ping", True)
     return create_async_engine(url, **kwargs)
@@ -121,6 +157,14 @@ def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
     return async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
 
 
+def _writing(factory: async_sessionmaker[AsyncSession]) -> AsyncEngine:
+    """``factory``'s engine, with :data:`WRITE_OPTION` on every connection it gives out."""
+    bind = factory.kw.get("bind")
+    if not isinstance(bind, AsyncEngine):
+        raise ValueError("write=True needs a sessionmaker bound to one engine")
+    return bind.execution_options(**{WRITE_OPTION: True})
+
+
 @asynccontextmanager
 async def session_scope(
     factory: async_sessionmaker[AsyncSession], *, write: bool = False
@@ -130,15 +174,15 @@ async def session_scope(
     Read-only blocks commit too. On PostgreSQL that ends them as a no-op COMMIT instead of a
     ROLLBACK, which keeps the server's rollback ratio meaningful.
 
-    ``write=True`` is for a block that will write: on SQLite its transaction begins with
-    ``BEGIN IMMEDIATE`` (see :func:`begin_sqlite_transaction`), so it waits for another
-    process's write rather than failing after it. It holds the write lock until the block ends,
-    so other writers wait for the whole block. Other backends begin as usual.
+    ``write=True`` is for a block that will write: on SQLite each of its transactions begins
+    with ``BEGIN IMMEDIATE`` (see :func:`begin_sqlite_transaction`), so it waits for another
+    process's write rather than failing after it, and so does one begun after a commit inside
+    the block. It holds the write lock until the block ends, so other writers wait for the whole
+    block. Other backends begin as usual. It needs a factory bound to one engine, as
+    :func:`create_sessionmaker` makes.
     """
-    async with factory() as session:
-        if write:
-            # Before anything else runs, so the option is on the connection when it begins.
-            await session.connection(execution_options={WRITE_OPTION: True})
+    session = factory(bind=_writing(factory)) if write else factory()
+    async with session:
         try:
             yield session
             await session.commit()

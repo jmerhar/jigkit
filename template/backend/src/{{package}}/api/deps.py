@@ -1,9 +1,9 @@
 """Request dependencies and the services the application holds for its lifetime."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
 from jigkit.auth import LoginThrottle
@@ -53,15 +53,30 @@ def get_services(request: Request) -> Services:
 
 #: Methods that change nothing; any other request's transaction takes the write lock up front.
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+#: The attribute :func:`read_only` sets on an endpoint.
+READ_ONLY = "_read_only"
+
+
+def read_only[F: Callable[..., Any]](endpoint: F) -> F:
+    """Mark an endpoint that changes nothing in the database, whatever its method.
+
+    Its request gets a plain transaction rather than a writing one. For an endpoint that waits on
+    the network, such as sending a test notification, this keeps the write lock free while it
+    waits, so other writers go on.
+    """
+    setattr(endpoint, READ_ONLY, True)
+    return endpoint
 
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
     """A session for one request, committed when the handler succeeds and rolled back if not.
 
     A request that may change something begins as a writing transaction, so on SQLite it waits
-    for another process's write instead of failing with "database is locked" after reading.
+    for another process's write instead of failing with "database is locked" after reading. One
+    whose endpoint is marked :func:`read_only` does not.
     """
-    write = request.method not in SAFE_METHODS
+    endpoint = request.scope.get("endpoint")
+    write = request.method not in SAFE_METHODS and not getattr(endpoint, READ_ONLY, False)
     async with session_scope(get_services(request).sessionmaker, write=write) as session:
         yield session
 

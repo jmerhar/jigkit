@@ -143,6 +143,10 @@ class EncryptedText(TypeDecorator[str]):
     ``None`` is stored as NULL, unencrypted. In migrations it renders as ``sa.Text()``
     (see :func:`jigkit.migrations.render_item`), which is what it is at the DDL level.
 
+    The database cannot compare, sort or index the plaintext: each encryption of a value gives
+    different ciphertext, so a filter such as ``column == "x"`` matches nothing. Only ``IS NULL``
+    and ``IS NOT NULL`` mean what they say; anything else is done in Python after loading.
+
     ``on_error`` decides what a stored value that none of the vault's keys decrypts reads as.
     By default it raises :class:`DecryptionError`. With ``"none"`` it reads as None, so a lost
     or replaced key file leaves the value unset rather than every query on its row failing, and

@@ -18,10 +18,12 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
   unreadable value from one never set. Either way a WARNING is logged once per stored value.
 - `jigkit.migrations.schema_is_current(url, script_location)`: whether a database is at its
   migrations' head, for a process that leaves running them to another; a database that does not
-  exist yet, or has no version table, is not current. `wait_for_current_schema` checks until it
-  is, up to a timeout.
-- `session_scope(factory, write=True)`: on SQLite the transaction begins with `BEGIN IMMEDIATE`,
-  taking the write lock up front, so a transaction that reads and then writes waits for another
+  exist yet, or has no version table, is not current. `script_location` is the script directory
+  or the alembic.ini file, whose `version_locations` are then followed. `wait_for_current_schema`
+  checks until it is, up to a timeout, and keeps waiting through a database it cannot reach yet
+  or finds locked.
+- `session_scope(factory, write=True)`: on SQLite each transaction in the block, including one
+  begun after a commit inside it, begins with `BEGIN IMMEDIATE`, taking the write lock up front, so a transaction that reads and then writes waits for another
   process's write under the busy timeout instead of failing with "database is locked". Other
   backends begin as usual.
 - `jigkit.db.is_database_locked(error)`: whether an error is SQLite's "database is locked",
@@ -31,13 +33,15 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 - SQLite engines from `create_engine` begin and end their transactions through SQLAlchemy, with
   the driver's own transaction handling off, so `begin_nested()` savepoints roll back and commit
-  as documented.
+  as documented. Under the AUTOCOMMIT isolation level no BEGIN is emitted, so VACUUM runs, and a
+  pooled connection goes back to the pool with the driver's transaction handling still off.
 - `SessionStore.find` writes a stale session's new expiry at once, in a savepoint, and when the
   database is locked, as when a read-only request's transaction has been overtaken by another
   process's write, returns the session unextended for a later request to extend, instead of
   failing the request when it commits.
 - The template's `get_db` begins every request but GET, HEAD and OPTIONS as a writing
-  transaction.
+  transaction, unless its endpoint is marked `@read_only`, as sending a test notification is, so
+  a request that waits on the network does not hold the write lock.
 
 ## 0.25.1 — 2026-12-08
 
