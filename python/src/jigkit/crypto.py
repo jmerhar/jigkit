@@ -22,14 +22,19 @@ name it, and gives it its key at startup::
 
 Values are encrypted with Fernet (AES-128-CBC with an HMAC-SHA256), so a value altered in the
 database, or read with another key, fails to decrypt instead of reading as something else. Losing
-the key file loses every value encrypted with it.
+the key file loses every value encrypted with it. A column declared with
+``EncryptedText(vault, on_error="none")`` then reads as unset rather than failing every query
+that loads its row, so the application can ask for the value again.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
@@ -37,6 +42,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import Text, TypeDecorator
 
 from .secrets import load_or_create_secret
+
+logger = logging.getLogger(__name__)
 
 #: HKDF's ``info``: binds a derived key to this use, so the same secret used elsewhere yields a
 #: different key there.
@@ -124,20 +131,41 @@ class Vault:
         return self._fernet
 
 
+#: What :class:`EncryptedText` does with a stored value no key decrypts: ``"raise"`` the
+#: :class:`DecryptionError`, read it as ``"none"``, or read it as None after calling a function
+#: with the error.
+OnError = Literal["raise", "none"] | Callable[[DecryptionError], object]
+
+
 class EncryptedText(TypeDecorator[str]):
     """A string column stored as ciphertext, encrypted and decrypted with ``vault``.
 
     ``None`` is stored as NULL, unencrypted. In migrations it renders as ``sa.Text()``
     (see :func:`jigkit.migrations.render_item`), which is what it is at the DDL level.
+
+    ``on_error`` decides what a stored value that none of the vault's keys decrypts reads as.
+    By default it raises :class:`DecryptionError`. With ``"none"`` it reads as None, so a lost
+    or replaced key file leaves the value unset rather than every query on its row failing, and
+    the next value written is encrypted with the current key. A function instead of ``"none"``
+    is called with the error first, for an application to tell an unreadable value from one
+    never set; its return value is ignored. Either way a WARNING is logged once per stored
+    value, naming neither the value nor its ciphertext. The stored value stays as it is until a
+    new one is written.
     """
 
     impl = Text
     cache_ok = True
 
-    def __init__(self, vault: Vault) -> None:
-        """A column encrypted with ``vault``'s keys."""
+    def __init__(self, vault: Vault, on_error: OnError = "raise") -> None:
+        """A column encrypted with ``vault``'s keys, unreadable values handled by ``on_error``."""
+        if not callable(on_error) and on_error not in ("raise", "none"):
+            raise ValueError(f'on_error must be "raise", "none" or a function, not {on_error!r}')
         super().__init__()
         self.vault = vault
+        self.on_error = on_error
+        #: Digests of the unreadable values already warned about, so a row loaded repeatedly
+        #: logs once.
+        self._warned: set[bytes] = set()
 
     def process_bind_param(self, value: str | None, dialect: Any) -> str | None:  # noqa: ARG002
         """Encrypt a value on its way into the database."""
@@ -149,4 +177,18 @@ class EncryptedText(TypeDecorator[str]):
         """Decrypt a stored value on its way out of the database."""
         if value is None:
             return None
-        return self.vault.decrypt(value)
+        if self.on_error == "raise":
+            return self.vault.decrypt(value)
+        try:
+            return self.vault.decrypt(value)
+        except DecryptionError as error:
+            digest = hashlib.sha256(value.encode("utf-8")).digest()
+            if digest not in self._warned:
+                self._warned.add(digest)
+                logger.warning(
+                    "an encrypted value could not be decrypted with the vault's keys "
+                    "and reads as unset; writing a new value replaces it"
+                )
+            if callable(self.on_error):
+                self.on_error(error)
+            return None

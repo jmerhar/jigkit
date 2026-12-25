@@ -12,7 +12,10 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
   secret in the data directory through `load_or_create_secret` and derives the key from it with
   HKDF-SHA256; earlier secrets passed after it still decrypt. A value that no key decrypts raises
   `DecryptionError`, and a vault used before it has a key raises `VaultNotConfiguredError`.
-  Migrations render the column as `sa.Text()`.
+  Migrations render the column as `sa.Text()`. `EncryptedText(vault, on_error="none")` reads a
+  value that no key decrypts, as after a lost key file, as None instead, so the application can
+  ask for it again; a function in place of `"none"` is called with the error first, to tell an
+  unreadable value from one never set. Either way a WARNING is logged once per stored value.
 - `jigkit.migrations.schema_is_current(url, script_location)`: whether a database is at its
   migrations' head, for a process that leaves running them to another; a database that does not
   exist yet, or has no version table, is not current. `wait_for_current_schema` checks until it

@@ -1,11 +1,12 @@
 """Vault and EncryptedText, through a real SQLite database."""
 
+import logging
 import stat
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Integer, select, text
+from sqlalchemy import Integer, Text, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -33,6 +34,23 @@ class Mailbox(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     password: Mapped[str | None] = mapped_column(EncryptedText(vault))
+
+
+#: The errors the settings table's lenient column was handed, in order.
+UNREADABLE: list[DecryptionError] = []
+
+
+class Settings(Base):
+    """A single row whose secrets read as unset when no key decrypts them."""
+
+    __tablename__ = "settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text)
+    token: Mapped[str | None] = mapped_column(EncryptedText(vault, on_error="none"))
+    apprise_url: Mapped[str | None] = mapped_column(
+        EncryptedText(vault, on_error=UNREADABLE.append)
+    )
 
 
 @pytest.fixture
@@ -156,3 +174,58 @@ class TestVault:
         assert derive_key("a") == derive_key("a")
         assert derive_key("a") != derive_key("b")
         assert len(derive_key("a")) == 44
+
+
+class TestUnreadableValues:
+    """A key file lost or replaced, under each ``on_error``."""
+
+    @pytest.fixture
+    async def replaced(self, engine: AsyncEngine) -> AsyncEngine:
+        """A settings row written with one key, read back with another."""
+        UNREADABLE.clear()
+        async with session_scope(create_sessionmaker(engine)) as session:
+            session.add(Settings(id=1, name="kept", token="t0ken", apprise_url="mailto://x"))
+        vault.configure("a replaced key file")
+        return engine
+
+    async def test_an_unreadable_value_reads_as_unset_and_warns_once(
+        self, replaced: AsyncEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.WARNING, logger="jigkit.crypto")
+        factory = create_sessionmaker(replaced)
+        for _ in range(3):
+            async with session_scope(factory) as session:
+                row = await session.get(Settings, 1)
+                assert row is not None
+                assert (row.name, row.token, row.apprise_url) == ("kept", None, None)
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        # Once for each of the two stored values, however often the row is loaded.
+        assert len(warnings) == 2
+        assert "t0ken" not in caplog.text and "mailto" not in caplog.text
+
+    async def test_the_function_is_told_of_each_unreadable_read(
+        self, replaced: AsyncEngine
+    ) -> None:
+        async with session_scope(create_sessionmaker(replaced)) as session:
+            await session.get(Settings, 1)
+
+        assert len(UNREADABLE) == 1
+        assert isinstance(UNREADABLE[0], DecryptionError)
+
+    async def test_a_new_value_is_written_with_the_current_key(self, replaced: AsyncEngine) -> None:
+        factory = create_sessionmaker(replaced)
+        async with session_scope(factory) as session:
+            row = await session.get(Settings, 1)
+            assert row is not None
+            row.token = "fresh"
+        async with replaced.connect() as connection:
+            stored = (await connection.execute(text("SELECT token FROM settings"))).scalar_one()
+
+        assert vault.decrypt(stored) == "fresh"
+        async with session_scope(factory) as session:
+            assert (await session.get(Settings, 1)).token == "fresh"
+
+    def test_on_error_must_be_one_it_knows(self) -> None:
+        with pytest.raises(ValueError, match="on_error"):
+            EncryptedText(vault, on_error="ignore")  # type: ignore[arg-type]
