@@ -12,7 +12,7 @@ from alembic import command
 from alembic.config import Config
 from conftest import SAMPLE_APP
 from sqlalchemy import Column, Integer, MetaData, PickleType, Table
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from jigkit.migrations import (
     _ensure_sqlite_directory,
@@ -185,8 +185,8 @@ class TestSchemaIsCurrent:
         ini = project.directory / "alembic.ini"
         ini.write_text(
             ini.read_text().replace(
-                "script_location = alembic",
-                "script_location = alembic\n"
+                "script_location = %(here)s/alembic",
+                "script_location = %(here)s/alembic\n"
                 # Separated by os.pathsep, as the ini's path_separator = os says.
                 f"version_locations = %(here)s/alembic/versions{os.pathsep}%(here)s/more",
             )
@@ -197,11 +197,11 @@ class TestSchemaIsCurrent:
             project.directory / "more" / "0002.py"
         )
         project.alembic(data_dir, "upgrade", "head")
-        # script_location is relative, read from the working directory as Alembic reads it.
-        monkeypatch.chdir(project.directory)
+        # Somewhere else entirely: %(here)s ties the ini's script_location to the ini file.
+        monkeypatch.chdir(tmp_path)
 
         assert await schema_is_current(sample_url(data_dir), ini) is True
-        assert await schema_is_current(sample_url(data_dir), "alembic") is False
+        assert await schema_is_current(sample_url(data_dir), project.directory / "alembic") is False
 
 
 class TestWaitForCurrentSchema:
@@ -229,7 +229,14 @@ class TestWaitForCurrentSchema:
     async def test_keeps_waiting_through_errors_reaching_the_database(
         self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        answers = iter([OperationalError("SELECT", {}, Exception("locked")), OSError(), True])
+        answers = iter(
+            [
+                OperationalError("SELECT", {}, Exception("locked")),
+                DBAPIError("connect", {}, Exception("the database system is starting up")),
+                OSError(),
+                True,
+            ]
+        )
 
         async def current(url: str, script_location: Path) -> bool:  # noqa: ARG001
             answer = next(answers)

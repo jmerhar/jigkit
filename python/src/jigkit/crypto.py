@@ -66,7 +66,8 @@ def derive_key(secret: str) -> bytes:
 
     Deriving rather than using the secret directly lets any secret serve, whatever its length or
     alphabet, including one written by :func:`~jigkit.secrets.load_or_create_secret`. The same
-    secret always gives the same key.
+    secret always gives the same key. HKDF does not stretch a secret, so it must be a generated,
+    random one, never a password a person chose.
     """
     hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=KEY_INFO)
     return base64.urlsafe_b64encode(hkdf.derive(secret.encode("utf-8")))
@@ -153,8 +154,9 @@ class EncryptedText(TypeDecorator[str]):
     the next value written is encrypted with the current key. A function instead of ``"none"``
     is called with the error first, for an application to tell an unreadable value from one
     never set; its return value is ignored. Either way a WARNING is logged once per stored
-    value, naming neither the value nor its ciphertext. The stored value stays as it is until a
-    new one is written.
+    value, naming neither the value nor its ciphertext. The stored value stays until a new one
+    is written; assigning None writes NULL over it, since for this type None is never taken as
+    unchanged from None.
     """
 
     impl = Text
@@ -170,6 +172,17 @@ class EncryptedText(TypeDecorator[str]):
         #: Digests of the unreadable values already warned about, so a row loaded repeatedly
         #: logs once.
         self._warned: set[bytes] = set()
+
+    def compare_values(self, x: Any, y: Any) -> bool:
+        """Whether the ORM may take ``x`` as unchanged from ``y``; never so for None and None.
+
+        An unreadable value loads as None, so assigning None to clear it would otherwise look
+        like no change and leave the ciphertext in place. Assigning None to a value that really
+        was NULL then writes NULL again, which costs one redundant UPDATE.
+        """
+        if x is None and y is None:
+            return False
+        return bool(x == y)
 
     def process_bind_param(self, value: str | None, dialect: Any) -> str | None:  # noqa: ARG002
         """Encrypt a value on its way into the database."""

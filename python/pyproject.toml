@@ -57,9 +57,10 @@ web = [
 notify = [
     "apprise>=1.9",
 ]
-# Text columns encrypted at rest (jigkit.crypto), with a key file in the data directory; they
-# also need `db`.
+# Text columns encrypted at rest (jigkit.crypto), with a key file in the data directory; on top
+# of `db`.
 crypto = [
+    "jigkit[db]",
     "cryptography>=49",
 ]
 # Logging people in: password hashes, the login throttle and the session cookie. Database

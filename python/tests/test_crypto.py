@@ -226,6 +226,25 @@ class TestUnreadableValues:
         async with session_scope(factory) as session:
             assert (await session.get(Settings, 1)).token == "fresh"
 
+    async def test_assigning_none_clears_an_unreadable_value(self, replaced: AsyncEngine) -> None:
+        factory = create_sessionmaker(replaced)
+        async with session_scope(factory) as session:
+            row = await session.get(Settings, 1)
+            assert row is not None and row.token is None
+            row.token = None
+        async with replaced.connect() as connection:
+            stored = (await connection.execute(text("SELECT token FROM settings"))).scalar_one()
+
+        assert stored is None
+
+    def test_values_compare_as_strings_but_none_never_equals_none(self) -> None:
+        column = EncryptedText(vault)
+
+        assert column.compare_values("a", "a") is True
+        assert column.compare_values("a", "b") is False
+        assert column.compare_values("a", None) is False
+        assert column.compare_values(None, None) is False
+
     def test_on_error_must_be_one_it_knows(self) -> None:
         with pytest.raises(ValueError, match="on_error"):
             EncryptedText(vault, on_error="ignore")  # type: ignore[arg-type]

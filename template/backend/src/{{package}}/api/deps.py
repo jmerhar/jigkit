@@ -62,7 +62,9 @@ def read_only[F: Callable[..., Any]](endpoint: F) -> F:
 
     Its request gets a plain transaction rather than a writing one. For an endpoint that waits on
     the network, such as sending a test notification, this keeps the write lock free while it
-    waits, so other writers go on.
+    waits, so other writers go on. Mark any new endpoint that changes something elsewhere but
+    nothing here; one that waits on the network and then writes should be marked too, and do
+    its writing afterwards in a ``session_scope(sessionmaker, write=True)`` of its own.
     """
     setattr(endpoint, READ_ONLY, True)
     return endpoint

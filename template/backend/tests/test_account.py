@@ -73,7 +73,7 @@ async def test_a_change_takes_the_write_lock_and_a_test_notification_does_not(
     with begins(app) as changed:
         await client.put("/api/account", json={"name": "Ana", "language": None})
 
-    assert sent == ["BEGIN"]
+    assert sent == []
     assert changed == ["BEGIN IMMEDIATE"]
 
 

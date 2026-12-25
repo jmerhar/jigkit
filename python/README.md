@@ -11,10 +11,10 @@ pip install "jigkit[db]"
 | Module | Extra | What it gives an application |
 |---|---|---|
 | `jigkit.settings` | — | `AppSettings`: blank environment values mean unset, `X` or `X_FILE` for secrets (never both), a validated `TZ`, a data directory |
-| `jigkit.db` | `db` | an async engine with SQLite's pragmas (foreign keys, WAL, busy timeout) and working savepoints, a session factory, a commit-or-roll-back `session_scope` whose `write=True` takes SQLite's write lock up front |
+| `jigkit.db` | `db` | an async engine with SQLite's pragmas (foreign keys, WAL, busy timeout), a session factory, a commit-or-roll-back `session_scope` whose `write=True` takes SQLite's write lock up front, for a read-then-write no other writer comes between and for savepoints |
 | `jigkit.models` | `db` | a declarative `Base` with deterministic constraint names, `UtcDateTime`, `TimestampMixin` |
 | `jigkit.migrations` | `db` | the whole of an Alembic `env.py`, with foreign keys off during SQLite table rebuilds and checked afterwards; `schema_is_current`, for a worker that waits for another process's migrations |
-| `jigkit.crypto` | `crypto`, `db` | `EncryptedText`: a text column stored encrypted, with its key in an owner-only file in the data directory (`Vault`), and optionally read as unset when that key is lost |
+| `jigkit.crypto` | `crypto` | `EncryptedText`: a text column stored encrypted, with its key in an owner-only file in the data directory (`Vault`), and optionally read as unset when that key is lost |
 | `jigkit.logging` | — | `configure_logging(settings)`: the stream and a file in the data directory that starts afresh daily or at a size cap, is compressed, and is kept for a year within a total budget (`jigkit.logrotate`); a level that changes at runtime; credential-carrying HTTP client loggers kept quiet |
 | `jigkit.healthcheck` | — | `python -m jigkit.healthcheck URL --expect database=connected`, a container health probe |
 | `jigkit.secrets` | — | `load_or_create_secret`, a generated secret kept owner-only in the data directory |
@@ -29,7 +29,7 @@ pip install "jigkit[db]"
 | `jigkit.refusals` | — | `NOT_AUTHENTICATED`, `SETUP_REQUIRED`: the `detail` codes the npm package's client knows |
 | `jigkit.retry` | — | `retry_after`: the wait a Retry-After header asks for, as seconds or a date, within bounds |
 | `jigkit.auth` | `auth` | Argon2id passwords, a bounded failed-login throttle, the session cookie |
-| `jigkit.auth.sessions` | `auth`, `db` | logins in the database as hashed, revocable tokens with a sliding expiry, extended in a savepoint that is skipped, for a later request, when SQLite is locked |
+| `jigkit.auth.sessions` | `auth`, `db` | logins in the database as hashed, revocable tokens with a sliding expiry, extended in a short transaction of its own outside a writing session, skipped for a later request when SQLite is locked |
 | `jigkit.auth.invitations` | `auth`, `db` | one-time links, kept as hashes, for someone to choose their own password, for a new account or a reset |
 | `jigkit.auth.passkeys` | `passkeys`, `db` | WebAuthn ceremonies to add a passkey and log in with one, a bounded in-memory challenge store, `PasskeyMixin` |
 | `jigkit.testing` | `testing` | a pytest plugin (`data_dir`, `no_network`), migration checks run through the application's own `env.py`, a recording stand-in HTTP server, and a software passkey authenticator (with `passkeys`) |

@@ -25,8 +25,7 @@ value came from. Name another project only by linking its public repository.
 ```
 python/src/jigkit/
   settings.py      AppSettings: blank = unset, X / X_FILE secrets, TZ, database URL
-  db.py            async engine with SQLite pragmas and SQLAlchemy-begun transactions, session
-                   factory, session_scope(write=)
+  db.py            async engine with SQLite pragmas, session factory, session_scope(write=)
   models.py        Base (naming convention), UtcDateTime, TimestampMixin
   migrations.py    run_migrations(): the whole of an application's alembic/env.py;
                    schema_is_current(), wait_for_current_schema()
@@ -83,16 +82,16 @@ docs/ideas/        possible later additions, written up but not built
   to stamp on arrival, which would record when a backlog was replayed.
 - **`load_points` also reads the four-element form, in seconds**, which spools written before
   points carried a precision still hold.
-- **A transaction that will write uses `session_scope(factory, write=True)` (`BEGIN IMMEDIATE`)
-  on SQLite.** A plain transaction that reads and then writes fails at once with "database is
-  locked" when another connection, such as a worker process, committed after its read: SQLite
-  cannot move its snapshot forward, and the busy timeout does not apply to that. Taking the
-  write lock at the start makes it wait under the busy timeout instead. The template's `get_db`
-  does this for every request but GET, HEAD and OPTIONS, and for none whose endpoint is marked
-  `@read_only`: one that waits on the network, such as a test notification, would otherwise
-  hold the lock for as long as it waits. The one write a read-only request can make,
-  `SessionStore.find` extending a session, gives way instead: in a savepoint, skipped when the
-  database is locked, and made by a later request.
+- **Plain SQLite transactions are the sqlite3 driver's own; `session_scope(factory,
+  write=True)` is the one change to them.** The driver runs each read on its own and begins a
+  transaction at the first write, waiting under the busy timeout for the lock, so another
+  writer can come between a read and the write that depends on it, and savepoints have no
+  transaction to live in. `write=True` begins with `BEGIN IMMEDIATE` and holds the lock to the
+  end. The template's `get_db` uses it for every request but GET, HEAD and OPTIONS, and for
+  none whose endpoint is marked `@read_only`: one that waits on the network, such as a test
+  notification, would otherwise hold the lock for as long as it waits. The one write a
+  read-only request can make, `SessionStore.find` extending a session, is committed in a short
+  transaction of its own, skipped when the database is locked, and made by a later request.
 - **Session cookies never read X-Forwarded-Proto themselves.** The Secure flag follows the
   request's scheme, which uvicorn sets from a proxy it believes (`FORWARDED_ALLOW_IPS`); reading
   the header directly would let any client choose it.

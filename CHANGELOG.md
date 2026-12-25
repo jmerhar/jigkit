@@ -4,44 +4,50 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 ## Unreleased
 
+Upgrading: plain SQLite transactions behave as in 0.25.1, left to the sqlite3 driver: each read
+runs on its own and a transaction begins at the first write. Only code that asks for
+`session_scope(factory, write=True)` changes. A savepoint (`begin_nested()`) needs an open
+transaction, which on SQLite means `write=True`. The template's `alembic.ini` names its scripts
+as `%(here)s/alembic`; an application rendered earlier can make the same change, which
+`schema_is_current` needs when it is given the ini file from another working directory.
+
 ### Added
 
-- `jigkit.crypto` (extra `crypto`): `EncryptedText(vault)`, a text column stored as Fernet
-  ciphertext and read back as the string written, `None` staying NULL. A `Vault` is created at
-  import time and given its key at startup with `vault.load(path)`, which keeps an owner-only
-  secret in the data directory through `load_or_create_secret` and derives the key from it with
-  HKDF-SHA256; earlier secrets passed after it still decrypt. A value that no key decrypts raises
-  `DecryptionError`, and a vault used before it has a key raises `VaultNotConfiguredError`.
-  Migrations render the column as `sa.Text()`. `EncryptedText(vault, on_error="none")` reads a
-  value that no key decrypts, as after a lost key file, as None instead, so the application can
-  ask for it again; a function in place of `"none"` is called with the error first, to tell an
-  unreadable value from one never set. Either way a WARNING is logged once per stored value.
+- `jigkit.crypto` (extra `crypto`, which brings `db`): `EncryptedText(vault)`, a text column
+  stored as Fernet ciphertext and read back as the string written, `None` staying NULL. A
+  `Vault` is created at import time and given its key at startup with `vault.load(path)`, which
+  keeps an owner-only secret in the data directory through `load_or_create_secret` and derives
+  the key from it with HKDF-SHA256; earlier secrets passed after it still decrypt. A value that
+  no key decrypts raises `DecryptionError`, and a vault used before it has a key raises
+  `VaultNotConfiguredError`. Migrations render the column as `sa.Text()`. SQL cannot filter or
+  compare the plaintext.
+- `EncryptedText(vault, on_error="none")` reads a value that no key decrypts, as after a lost key
+  file, as None instead, so the application can ask for it again; a function in place of
+  `"none"` is called with the error first, to tell an unreadable value from one never set.
+  Either way a WARNING is logged once per stored value. Assigning None clears such a value.
 - `jigkit.migrations.schema_is_current(url, script_location)`: whether a database is at its
   migrations' head, for a process that leaves running them to another; a database that does not
   exist yet, or has no version table, is not current. `script_location` is the script directory
   or the alembic.ini file, whose `version_locations` are then followed. `wait_for_current_schema`
-  checks until it is, up to a timeout, and keeps waiting through a database it cannot reach yet
-  or finds locked.
+  checks until it is, up to a timeout, and keeps waiting through errors from the driver or the
+  network, such as a database that is locked or still starting.
 - `session_scope(factory, write=True)`: on SQLite each transaction in the block, including one
-  begun after a commit inside it, begins with `BEGIN IMMEDIATE`, taking the write lock up front, so a transaction that reads and then writes waits for another
-  process's write under the busy timeout instead of failing with "database is locked". Other
-  backends begin as usual.
-- `jigkit.db.is_database_locked(error)`: whether an error is SQLite's "database is locked",
-  including a transaction overtaken by another connection's commit.
+  begun after a commit inside it, begins with `BEGIN IMMEDIATE`. It waits for the write lock
+  under the busy timeout and holds it to the end, so no other writer comes between the block's
+  reads and its writes, and savepoints inside it work. Other backends, and a factory bound to a
+  connection, begin as usual. `jigkit.db.is_writing(session)` tells such a session apart.
+- `jigkit.db.is_database_locked(error)`: whether an error is SQLite's "database is locked".
 
 ### Changed
 
-- SQLite engines from `create_engine` begin and end their transactions through SQLAlchemy, with
-  the driver's own transaction handling off, so `begin_nested()` savepoints roll back and commit
-  as documented. Under the AUTOCOMMIT isolation level no BEGIN is emitted, so VACUUM runs, and a
-  pooled connection goes back to the pool with the driver's transaction handling still off.
-- `SessionStore.find` writes a stale session's new expiry at once, in a savepoint, and when the
-  database is locked, as when a read-only request's transaction has been overtaken by another
-  process's write, returns the session unextended for a later request to extend, instead of
-  failing the request when it commits.
+- `SessionStore.find` writes a stale session's new expiry at once. In a writing session it is
+  part of the session's transaction; otherwise it is committed in a short transaction of its
+  own, so a read-only request holds no write lock afterwards, and when SQLite's lock cannot be
+  had within the busy timeout the session is returned unextended for a later request to extend.
 - The template's `get_db` begins every request but GET, HEAD and OPTIONS as a writing
   transaction, unless its endpoint is marked `@read_only`, as sending a test notification is, so
   a request that waits on the network does not hold the write lock.
+- The template's `alembic.ini` sets `script_location = %(here)s/alembic`.
 
 ## 0.25.1 — 2026-12-08
 

@@ -33,7 +33,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, MetaData, event
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError
 
 from .db import create_engine, is_sqlite
 from .models import UtcDateTime
@@ -163,14 +163,18 @@ async def _run_online(url: str, metadata: MetaData) -> None:
 async def schema_is_current(url: str, script_location: str | os.PathLike[str]) -> bool:
     """Whether the database at ``url`` is at the head revision of the migrations.
 
-    ``script_location`` is the Alembic script directory, the ``script_location`` of the
-    application's alembic.ini (``alembic`` in a container whose working directory holds it), or
-    the alembic.ini file itself, read as Alembic reads it, which is needed when it sets
-    ``version_locations``. The database's revisions must be exactly the migrations' heads, so one
-    that is behind, or ahead of the code checking it, is not current.
+    ``script_location`` is the Alembic script directory, or the application's alembic.ini file,
+    read as Alembic reads it, which is needed when it sets ``version_locations``. A relative
+    directory, and a relative ``script_location`` inside the ini file, are taken from the
+    working directory, as Alembic takes them; ``script_location = %(here)s/alembic`` in the ini
+    file makes it independent of where the process runs. The database's revisions must be
+    exactly the migrations' heads, so one that is behind, or ahead of the code checking it, is
+    not current.
 
     A SQLite file that does not exist yet, or a database without Alembic's version table, is not
-    current; the file is not created. Any other failure to connect raises.
+    current; the file is not created, though an existing empty one is set up as SQLite
+    databases are (:func:`~jigkit.db.apply_sqlite_pragmas`). A database named by a ``file:``
+    URI, or in memory, is always connected to. Any other failure to connect raises.
     """
     heads = set(_script_directory(script_location).get_heads())
     database = _sqlite_file(url) if is_sqlite(url) else None
@@ -210,7 +214,8 @@ async def wait_for_current_schema(
     Raises :class:`TimeoutError` when the schema is still not current after ``timeout`` seconds,
     so a worker started beside the process that runs the migrations waits for them rather than
     failing on a race, but does not wait forever for migrations that never ran. A database it
-    cannot reach yet, or finds locked, counts as not current; the last such error is the
+    cannot reach yet, finds locked or still starting, or that refuses it (any error from the
+    driver, or from the network) counts as not current; the last such error is the
     ``TimeoutError``'s cause.
     """
     deadline = time.monotonic() + timeout
@@ -220,7 +225,7 @@ async def wait_for_current_schema(
             if await schema_is_current(url, script_location):
                 return
             last = None
-        except (OperationalError, OSError) as error:
+        except (DBAPIError, OSError) as error:
             last = error
         if time.monotonic() >= deadline:
             raise TimeoutError(
