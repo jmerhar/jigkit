@@ -11,30 +11,22 @@ An application declares its session table with :class:`SessionMixin` and its own
 The browser keeps the token; the table keeps only its SHA-256, so a copy of the database cannot
 be replayed as logins. Ending a session deletes its row, so logging out really ends it.
 
-Finding a session may extend its expiry, a write inside what is often a read-only request. Such a
-request makes it in a short transaction of its own, so it holds no lock afterwards, and when
-SQLite's write lock cannot be had the session is returned unextended for a later request to
-extend (see :meth:`SessionStore.find`).
+Finding a session extends its expiry at most once per refresh interval, as a write in the
+request's own transaction (see :meth:`SessionStore.find`).
 """
 
 from __future__ import annotations
 
 import hashlib
-import logging
 import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Integer, String, delete, select, update
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import Integer, String, delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.orm.attributes import set_committed_value
 
-from jigkit.db import is_database_locked, is_writing
 from jigkit.models import UtcDateTime, utcnow
-
-logger = logging.getLogger(__name__)
 
 #: How long a login lasts without being used; each use extends it.
 SESSION_LIFETIME = timedelta(days=90)
@@ -97,18 +89,16 @@ class SessionStore:
         await db.flush()
         return token
 
-    async def find(self, db: AsyncSession, token: str, now: datetime | None = None) -> Any | None:
+    async def find(
+        self, db: AsyncSession, token: str, now: datetime | None = None, *, extend: bool = True
+    ) -> Any | None:
         """The live session ``token`` belongs to, its expiry extended once it is stale, or None.
 
-        The extension is written at once. In a writing session
-        (``session_scope(factory, write=True)``, see :func:`~jigkit.db.is_writing`) it is part
-        of the session's transaction. Otherwise it is committed on its own, in a short
-        transaction on the session's engine, so the request holds no write lock for the rest of
-        its run; if the database is locked (:func:`~jigkit.db.is_database_locked`) the session
-        is returned as it is, still live, and a later request extends it. A session bound to a
-        connection rather than an engine writes it in that connection's transaction. In a plain
-        session, find a session before writing anything else: a write the session has already
-        made holds SQLite's lock, and the short transaction would wait for it in vain.
+        The extension is a change to the returned object, written when ``db`` commits, at most
+        once per refresh interval for a session. On SQLite that write takes the lock, which the
+        request then holds until it ends. ``extend=False`` leaves the expiry alone, for a request
+        that should hold no lock, such as one that waits on the network; a later request
+        extends it.
         """
         now = now or utcnow()
         session = (
@@ -116,37 +106,10 @@ class SessionStore:
         ).scalar_one_or_none()
         if session is None or session.expires_at <= now:
             return None
-        if now - session.last_seen_at >= self.refresh:
-            await self._extend(db, session, now)
+        if extend and now - session.last_seen_at >= self.refresh:
+            session.last_seen_at = now
+            session.expires_at = now + self.lifetime
         return session
-
-    async def _extend(self, db: AsyncSession, session: Any, now: datetime) -> None:
-        """Write ``session``'s new expiry, or leave it as it is when the database is locked.
-
-        The object's values are then set as already stored, so the request's own session has
-        nothing pending to write for it.
-        """
-        expires_at = now + self.lifetime
-        table = self.model.__table__
-        statement = (
-            update(table)
-            .where(table.c.id == session.id)
-            .values(last_seen_at=now, expires_at=expires_at)
-        )
-        engine = db.bind
-        if is_writing(db) or not isinstance(engine, AsyncEngine):
-            await db.execute(statement)
-        else:
-            try:
-                async with engine.begin() as connection:
-                    await connection.execute(statement)
-            except OperationalError as error:
-                if not is_database_locked(error):
-                    raise
-                logger.debug("session %s not extended: the database is locked", session.id)
-                return
-        set_committed_value(session, "last_seen_at", now)
-        set_committed_value(session, "expires_at", expires_at)
 
     async def end(self, db: AsyncSession, token: str) -> None:
         """End the session ``token`` belongs to, if there is one."""

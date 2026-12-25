@@ -6,10 +6,11 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
 
 Upgrading: plain SQLite transactions behave as in 0.25.1, left to the sqlite3 driver: each read
 runs on its own and a transaction begins at the first write. Only code that asks for
-`session_scope(factory, write=True)` changes. A savepoint (`begin_nested()`) needs an open
-transaction, which on SQLite means `write=True`. The template's `alembic.ini` names its scripts
-as `%(here)s/alembic`; an application rendered earlier can make the same change, which
-`schema_is_current` needs when it is given the ini file from another working directory.
+`session_scope(factory, write=True)` changes. In a plain session a savepoint (`begin_nested()`)
+behaves as in 0.25.1: one taken before any write opens the transaction, and releasing it commits
+everything; inside `write=True` it is an ordinary savepoint. The template's `alembic.ini` names
+its scripts as `%(here)s/alembic`; an application rendered earlier can make the same change,
+which `schema_is_current` needs when it is given the ini file from another working directory.
 
 ### Added
 
@@ -24,29 +25,33 @@ as `%(here)s/alembic`; an application rendered earlier can make the same change,
 - `EncryptedText(vault, on_error="none")` reads a value that no key decrypts, as after a lost key
   file, as None instead, so the application can ask for it again; a function in place of
   `"none"` is called with the error first, to tell an unreadable value from one never set.
-  Either way a WARNING is logged once per stored value. Assigning None clears such a value.
+  Either way a WARNING is logged once per stored value. Assigning None is no change to the ORM,
+  so `jigkit.crypto.clear(row, "column")` replaces such a value with NULL.
 - `jigkit.migrations.schema_is_current(url, script_location)`: whether a database is at its
   migrations' head, for a process that leaves running them to another; a database that does not
   exist yet, or has no version table, is not current. `script_location` is the script directory
   or the alembic.ini file, whose `version_locations` are then followed. `wait_for_current_schema`
   checks until it is, up to a timeout, and keeps waiting through errors from the driver or the
-  network, such as a database that is locked or still starting.
+  network, such as a database that is locked or still starting, and through asyncpg's own errors
+  when SQLAlchemy lets them through unwrapped.
 - `session_scope(factory, write=True)`: on SQLite each transaction in the block, including one
   begun after a commit inside it, begins with `BEGIN IMMEDIATE`. It waits for the write lock
   under the busy timeout and holds it to the end, so no other writer comes between the block's
   reads and its writes, and savepoints inside it work. Other backends, and a factory bound to a
-  connection, begin as usual. `jigkit.db.is_writing(session)` tells such a session apart.
+  connection, begin as usual; a factory bound to nothing is refused.
+  `jigkit.db.is_writing(session)` tells such a session apart.
 - `jigkit.db.is_database_locked(error)`: whether an error is SQLite's "database is locked".
 
 ### Changed
 
-- `SessionStore.find` writes a stale session's new expiry at once. In a writing session it is
-  part of the session's transaction; otherwise it is committed in a short transaction of its
-  own, so a read-only request holds no write lock afterwards, and when SQLite's lock cannot be
-  had within the busy timeout the session is returned unextended for a later request to extend.
+- `SessionStore.find(..., extend=False)` finds a session without extending its expiry, for a
+  request that should take no write lock. Extending, at most once per refresh interval for a
+  session, is a write in the request's transaction, which on SQLite then holds the lock until
+  the request ends.
 - The template's `get_db` begins every request but GET, HEAD and OPTIONS as a writing
   transaction, unless its endpoint is marked `@read_only`, as sending a test notification is, so
-  a request that waits on the network does not hold the write lock.
+  a request that waits on the network does not hold the write lock; `get_session` does not
+  extend the login session for such an endpoint.
 - The template's `alembic.ini` sets `script_location = %(here)s/alembic`.
 
 ## 0.25.1 — 2026-12-08

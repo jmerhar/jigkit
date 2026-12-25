@@ -202,6 +202,22 @@ def _current_heads(connection: Connection) -> set[str]:
     return set(MigrationContext.configure(connection).get_current_heads())
 
 
+def _waitable_errors() -> tuple[type[BaseException], ...]:
+    """The errors :func:`wait_for_current_schema` waits through.
+
+    SQLAlchemy's wrapped driver errors and network errors, and asyncpg's own errors when it is
+    loaded: some versions of SQLAlchemy let an error from asyncpg's connect, such as
+    ``CannotConnectNowError`` from a server still starting, through unwrapped. asyncpg is looked
+    up rather than imported, since only the ``postgres`` extra provides it, and a connection
+    through it has loaded it before any of its errors can arise.
+    """
+    errors: list[type[BaseException]] = [DBAPIError, OSError]
+    asyncpg = sys.modules.get("asyncpg")
+    if asyncpg is not None:
+        errors += [asyncpg.PostgresError, asyncpg.InterfaceError]
+    return tuple(errors)
+
+
 async def wait_for_current_schema(
     url: str,
     script_location: str | os.PathLike[str],
@@ -215,8 +231,8 @@ async def wait_for_current_schema(
     so a worker started beside the process that runs the migrations waits for them rather than
     failing on a race, but does not wait forever for migrations that never ran. A database it
     cannot reach yet, finds locked or still starting, or that refuses it (any error from the
-    driver, or from the network) counts as not current; the last such error is the
-    ``TimeoutError``'s cause.
+    driver, or from the network; see :func:`_waitable_errors`) counts as not current; the last
+    such error is the ``TimeoutError``'s cause.
     """
     deadline = time.monotonic() + timeout
     last: Exception | None = None
@@ -225,7 +241,9 @@ async def wait_for_current_schema(
             if await schema_is_current(url, script_location):
                 return
             last = None
-        except (DBAPIError, OSError) as error:
+        except Exception as error:
+            if not isinstance(error, _waitable_errors()):
+                raise
             last = error
         if time.monotonic() >= deadline:
             raise TimeoutError(

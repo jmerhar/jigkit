@@ -7,7 +7,7 @@ import httpx
 from conftest import NOTIFY_URL, PASSWORD
 from fastapi import FastAPI
 from jigkit.testing.notify import RecordingSender
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 
 @contextmanager
@@ -75,6 +75,24 @@ async def test_a_change_takes_the_write_lock_and_a_test_notification_does_not(
 
     assert sent == []
     assert changed == ["BEGIN IMMEDIATE"]
+
+
+async def test_a_read_only_route_leaves_a_stale_session_for_the_next_request(
+    app: FastAPI, client: httpx.AsyncClient, user
+) -> None:
+    engine = app.state.services.engine
+    stale = "2000-01-01 00:00:00.000000"
+    async with engine.begin() as connection:
+        await connection.execute(text("UPDATE session SET last_seen_at = :t"), {"t": stale})
+
+    async def last_seen() -> str:
+        async with engine.connect() as connection:
+            return (await connection.execute(text("SELECT last_seen_at FROM session"))).scalar()
+
+    await client.post("/api/account/test-notification")
+    assert await last_seen() == stale
+    await client.get("/api/auth/me")
+    assert await last_seen() != stale
 
 
 async def test_a_notification_that_fails_says_so(client, user, sender: RecordingSender) -> None:

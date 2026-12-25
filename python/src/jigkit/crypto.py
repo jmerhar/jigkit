@@ -40,6 +40,7 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import Text, TypeDecorator
+from sqlalchemy.orm.attributes import flag_modified
 
 from .secrets import load_or_create_secret
 
@@ -155,8 +156,8 @@ class EncryptedText(TypeDecorator[str]):
     is called with the error first, for an application to tell an unreadable value from one
     never set; its return value is ignored. Either way a WARNING is logged once per stored
     value, naming neither the value nor its ciphertext. The stored value stays until a new one
-    is written; assigning None writes NULL over it, since for this type None is never taken as
-    unchanged from None.
+    is written. Assigning None does not replace it, since the ORM sees no change from the None
+    it loaded; :func:`clear` does.
     """
 
     impl = Text
@@ -172,17 +173,6 @@ class EncryptedText(TypeDecorator[str]):
         #: Digests of the unreadable values already warned about, so a row loaded repeatedly
         #: logs once.
         self._warned: set[bytes] = set()
-
-    def compare_values(self, x: Any, y: Any) -> bool:
-        """Whether the ORM may take ``x`` as unchanged from ``y``; never so for None and None.
-
-        An unreadable value loads as None, so assigning None to clear it would otherwise look
-        like no change and leave the ciphertext in place. Assigning None to a value that really
-        was NULL then writes NULL again, which costs one redundant UPDATE.
-        """
-        if x is None and y is None:
-            return False
-        return bool(x == y)
 
     def process_bind_param(self, value: str | None, dialect: Any) -> str | None:  # noqa: ARG002
         """Encrypt a value on its way into the database."""
@@ -209,3 +199,14 @@ class EncryptedText(TypeDecorator[str]):
             if callable(self.on_error):
                 self.on_error(error)
             return None
+
+
+def clear(instance: object, attribute: str) -> None:
+    """Set ``attribute`` of the ORM object ``instance`` to None, writing NULL at the next flush.
+
+    For a value that loaded as None because no key decrypts it
+    (``EncryptedText(vault, on_error="none")``): assigning None alone is no change to the ORM,
+    so the unreadable ciphertext would stay.
+    """
+    setattr(instance, attribute, None)
+    flag_modified(instance, attribute)

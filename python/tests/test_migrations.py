@@ -3,6 +3,8 @@
 import os
 import shutil
 import sqlite3
+import sys
+import types
 from contextlib import closing
 from pathlib import Path
 
@@ -249,6 +251,49 @@ class TestWaitForCurrentSchema:
         await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=5, interval=0)
 
         assert next(answers, None) is None
+
+    async def test_keeps_waiting_through_asyncpg_errors(
+        self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class PostgresError(Exception):
+            """Stands in for asyncpg's server errors."""
+
+        class CannotConnectNowError(PostgresError):
+            """What asyncpg raises while the server is starting up."""
+
+        class InterfaceError(Exception):
+            """Stands in for asyncpg's client-side errors."""
+
+        fake = types.ModuleType("asyncpg")
+        fake.PostgresError = PostgresError  # type: ignore[attr-defined]
+        fake.InterfaceError = InterfaceError  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "asyncpg", fake)
+        answers = iter([CannotConnectNowError("starting up"), InterfaceError("closed"), True])
+
+        async def current(url: str, script_location: Path) -> bool:  # noqa: ARG001
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr("jigkit.migrations.schema_is_current", current)
+
+        await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=5, interval=0)
+
+        assert next(answers, None) is None
+
+    async def test_other_errors_are_raised_at_once(
+        self, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delitem(sys.modules, "asyncpg", raising=False)
+
+        async def current(url: str, script_location: Path) -> bool:  # noqa: ARG001
+            raise ValueError("a bug")
+
+        monkeypatch.setattr("jigkit.migrations.schema_is_current", current)
+
+        with pytest.raises(ValueError, match="a bug"):
+            await wait_for_current_schema(sample_url(data_dir), self.SCRIPTS, timeout=5)
 
     async def test_gives_up_with_the_last_error_as_the_cause(
         self, data_dir: Path, monkeypatch: pytest.MonkeyPatch

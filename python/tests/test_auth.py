@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import logging
-import sqlite3
-from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi import FastAPI, Request, Response
-from sqlalchemy import ForeignKey, String, event, func, select, text
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy import ForeignKey, String, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import Mapped, mapped_column
 
 from jigkit.auth import (
@@ -256,7 +252,6 @@ class TestSessions:
         async with session_scope(factory) as db:
             extended = await STORE.find(db, token, now=later)
             assert extended.expires_at == later + timedelta(days=90)
-            assert not db.dirty
         async with session_scope(factory) as db:
             session = await STORE.find(db, token, now=later)
 
@@ -302,70 +297,17 @@ class TestSessions:
 
         assert count == 0
 
-    async def test_a_refresh_in_a_plain_session_holds_no_lock(
-        self, engine: AsyncEngine, tmp_path: Path
-    ) -> None:
-        factory = create_sessionmaker(engine)
-        async with session_scope(factory) as db:
-            token = await STORE.open(db, 1)
-        later = datetime.now(UTC) + timedelta(days=2)
-        other = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'auth.db'}")
-        try:
-            async with session_scope(factory) as db:
-                session = await STORE.find(db, token, now=later)
-                # Still inside the request: another process writes without waiting.
-                async with session_scope(create_sessionmaker(other), write=True) as writer:
-                    await writer.execute(text("UPDATE test_auth_accounts SET name = 'c'"))
-                assert session.expires_at == later + timedelta(days=90)
-                assert not db.dirty
-        finally:
-            await other.dispose()
-
-        async with session_scope(factory) as db:
-            stored = (await db.execute(select(AccountSession.expires_at))).scalar_one()
-        assert stored == later + timedelta(days=90)
-
-    async def test_a_refresh_that_finds_the_database_locked_gives_way(
-        self, engine: AsyncEngine, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    async def test_a_session_can_be_found_without_extending_it(self, engine: AsyncEngine) -> None:
         factory = create_sessionmaker(engine)
         async with session_scope(factory) as db:
             token = await STORE.open(db, 1)
             expires_at = (await STORE.find(db, token)).expires_at
         later = datetime.now(UTC) + timedelta(days=2)
-        caplog.set_level(logging.DEBUG, logger="jigkit.auth.sessions")
-        short_busy_timeout(engine)
-        await engine.dispose()
 
-        with holding_the_write_lock(tmp_path / "auth.db"):
-            async with session_scope(factory) as db:
-                session = await STORE.find(db, token, now=later)
-                assert session is not None
-                assert session.expires_at == expires_at
-
-        assert "not extended: the database is locked" in caplog.text
         async with session_scope(factory) as db:
-            stored = (await db.execute(select(AccountSession.expires_at))).scalar_one()
-            assert stored == expires_at
-            # The next request extends it.
-            assert (await STORE.find(db, token, now=later)).expires_at == later + timedelta(days=90)
-
-    async def test_a_refresh_that_fails_otherwise_raises(
-        self, engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        factory = create_sessionmaker(engine)
-        async with session_scope(factory) as db:
-            token = await STORE.open(db, 1)
-        short_busy_timeout(engine)
-        await engine.dispose()
-        monkeypatch.setattr("jigkit.auth.sessions.is_database_locked", lambda _error: False)
-
-        with (
-            holding_the_write_lock(tmp_path / "auth.db"),
-            pytest.raises(OperationalError, match="database is locked"),
-        ):
-            async with session_scope(factory) as db:
-                await STORE.find(db, token, now=datetime.now(UTC) + timedelta(days=2))
+            found = await STORE.find(db, token, now=later, extend=False)
+            assert found is not None and found.expires_at == expires_at
+            assert not db.dirty
 
     async def test_a_refresh_in_a_writing_session_is_part_of_its_transaction(
         self, engine: AsyncEngine
@@ -384,45 +326,3 @@ class TestSessions:
         async with session_scope(factory) as db:
             stored = (await db.execute(select(AccountSession.expires_at))).scalar_one()
         assert stored == expires_at
-
-    async def test_a_refresh_in_a_session_bound_to_a_connection_stays_in_it(
-        self, engine: AsyncEngine
-    ) -> None:
-        factory = create_sessionmaker(engine)
-        async with session_scope(factory) as db:
-            token = await STORE.open(db, 1)
-            expires_at = (await STORE.find(db, token)).expires_at
-        later = datetime.now(UTC) + timedelta(days=2)
-
-        async with engine.connect() as connection:
-            await connection.begin()
-            async with session_scope(async_sessionmaker(bind=connection)) as db:
-                assert (await STORE.find(db, token, now=later)).expires_at > expires_at
-            await connection.rollback()
-
-        async with session_scope(factory) as db:
-            stored = (await db.execute(select(AccountSession.expires_at))).scalar_one()
-        assert stored == expires_at
-
-
-def short_busy_timeout(engine: AsyncEngine) -> None:
-    """Make ``engine``'s new connections give up on a lock after a tenth of a second."""
-
-    def shorten(dbapi_connection, _record) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA busy_timeout=100")
-        cursor.close()
-
-    event.listen(engine.sync_engine, "connect", shorten)
-
-
-@contextmanager
-def holding_the_write_lock(path: Path) -> Iterator[None]:
-    """Another process holding the write lock on the SQLite file at ``path``."""
-    holder = sqlite3.connect(path, isolation_level=None)
-    holder.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-    finally:
-        holder.execute("ROLLBACK")
-        holder.close()

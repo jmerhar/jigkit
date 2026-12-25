@@ -89,9 +89,10 @@ docs/ideas/        possible later additions, written up but not built
   transaction to live in. `write=True` begins with `BEGIN IMMEDIATE` and holds the lock to the
   end. The template's `get_db` uses it for every request but GET, HEAD and OPTIONS, and for
   none whose endpoint is marked `@read_only`: one that waits on the network, such as a test
-  notification, would otherwise hold the lock for as long as it waits. The one write a
-  read-only request can make, `SessionStore.find` extending a session, is committed in a short
-  transaction of its own, skipped when the database is locked, and made by a later request.
+  notification, would otherwise hold the lock for as long as it waits. `SessionStore.find`
+  extending a stale session, at most once per refresh interval, writes in the request's
+  transaction, so even a GET then holds the lock until it ends; the template's `get_session`
+  passes `extend=False` for a `@read_only` endpoint.
 - **Session cookies never read X-Forwarded-Proto themselves.** The Secure flag follows the
   request's scheme, which uvicorn sets from a proxy it believes (`FORWARDED_ALLOW_IPS`); reading
   the header directly would let any client choose it.

@@ -60,11 +60,12 @@ READ_ONLY = "_read_only"
 def read_only[F: Callable[..., Any]](endpoint: F) -> F:
     """Mark an endpoint that changes nothing in the database, whatever its method.
 
-    Its request gets a plain transaction rather than a writing one. For an endpoint that waits on
-    the network, such as sending a test notification, this keeps the write lock free while it
-    waits, so other writers go on. Mark any new endpoint that changes something elsewhere but
-    nothing here; one that waits on the network and then writes should be marked too, and do
-    its writing afterwards in a ``session_scope(sessionmaker, write=True)`` of its own.
+    Its request gets a plain transaction rather than a writing one, and its login session is
+    not extended (which would write), so it takes no write lock. For an endpoint that waits on
+    the network, such as sending a test notification, this keeps the lock free while it waits,
+    so other writers go on. Mark any new endpoint that changes something elsewhere but nothing
+    here; one that waits on the network and then writes should be marked too, and do its
+    writing afterwards in a ``session_scope(sessionmaker, write=True)`` of its own.
     """
     setattr(endpoint, READ_ONLY, True)
     return endpoint
@@ -90,9 +91,14 @@ DbDep = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
 async def get_session(request: Request, db: DbDep) -> Session:
-    """The browser's live session; without one the request is refused with 401."""
+    """The browser's live session; without one the request is refused with 401.
+
+    A stale session is extended, a write in the request's transaction, except for an endpoint
+    marked :func:`read_only`.
+    """
     token = request.cookies.get(SESSION_COOKIE)
-    session = await SESSIONS.find(db, token) if token else None
+    extend = not getattr(request.scope.get("endpoint"), READ_ONLY, False)
+    session = await SESSIONS.find(db, token, extend=extend) if token else None
     if session is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, NOT_AUTHENTICATED)
     return session

@@ -293,6 +293,11 @@ class TestWritingTransactions:
 
         assert await _count(engine) == 0
 
+    async def test_writing_needs_a_factory_with_a_bind(self) -> None:
+        with pytest.raises(ValueError, match="bound to an engine or a connection"):
+            async with session_scope(async_sessionmaker(), write=True):
+                pass
+
 
 class TestAutocommit:
     async def test_statements_run_outside_a_transaction(self, engine: AsyncEngine) -> None:

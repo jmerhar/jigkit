@@ -132,11 +132,16 @@ def _session(factory: async_sessionmaker[AsyncSession], write: bool) -> AsyncSes
 
     Writing needs the factory's engine, given :data:`WRITE_OPTION`; a factory bound to a
     connection, as in a test that runs everything inside one outer transaction, is used as it
-    is, since that connection's transaction is already open.
+    is, since that connection's transaction is already open. A factory bound to nothing, or to
+    several engines through ``binds``, cannot be made to write and is refused.
     """
+    if not write:
+        return factory()
     bind = factory.kw.get("bind")
-    if write and isinstance(bind, AsyncEngine):
+    if isinstance(bind, AsyncEngine):
         return factory(bind=bind.execution_options(**{WRITE_OPTION: True}))
+    if bind is None:
+        raise ValueError("write=True needs a sessionmaker bound to an engine or a connection")
     return factory()
 
 
