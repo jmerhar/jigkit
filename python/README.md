@@ -24,7 +24,7 @@ pip install "jigkit[db]"
 | `jigkit.heartbeat` | `heartbeat` | a push-monitor heartbeat after delivered writes, at most once per interval |
 | `jigkit.web` | `web` | FastAPI building blocks: a fail-closed access policy, write guard, security headers, SPA serving, health router, PWA manifest and its route, `serve()` and `SideServer` (a second listener in the same process) |
 | `jigkit.scheduler` | — | `Schedule`: jobs on their own intervals, with failures reported and wake-ups; `TickLoop`: one function on a fixed tick |
-| `jigkit.notify` | `notify` | Apprise delivery off the event loop, and URL redaction for logs |
+| `jigkit.notify` | `notify` | Apprise delivery off the event loop, with a body in text, Markdown or HTML, and URL redaction for logs |
 | `jigkit.ratelimit` | — | `RateLimiter`: a token bucket per client with bounded memory |
 | `jigkit.refusals` | — | `NOT_AUTHENTICATED`, `SETUP_REQUIRED`: the `detail` codes the npm package's client knows |
 | `jigkit.retry` | — | `retry_after`: the wait a Retry-After header asks for, as seconds or a date, within bounds |

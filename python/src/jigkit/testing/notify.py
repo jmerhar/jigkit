@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from jigkit.notify import BodyFormat
+
 
 @dataclass(frozen=True)
 class Sent:
@@ -12,6 +14,7 @@ class Sent:
     urls: list[str]
     title: str
     body: str
+    body_format: BodyFormat = "text"
 
 
 @dataclass
@@ -21,9 +24,11 @@ class RecordingSender:
     accept: bool = True
     sent: list[Sent] = field(default_factory=list)
 
-    async def send(self, urls: list[str], title: str, body: str) -> bool:
+    async def send(
+        self, urls: list[str], title: str, body: str, *, body_format: BodyFormat = "text"
+    ) -> bool:
         """Record the message and return ``accept``."""
-        self.sent.append(Sent(list(urls), title, body))
+        self.sent.append(Sent(list(urls), title, body, body_format))
         return self.accept
 
     @property

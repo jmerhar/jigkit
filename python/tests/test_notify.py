@@ -25,6 +25,28 @@ async def test_a_message_reaches_its_destination() -> None:
     assert (payload["title"], payload["message"]) == ("Title", "Body text")
 
 
+@pytest.mark.parametrize(
+    ("body_format", "arrives"),
+    [
+        ("markdown", "<p><strong>Disk</strong> almost full</p>"),
+        ("text", "**Disk**&nbsp;almost&nbsp;full"),
+    ],
+)
+async def test_the_body_format_decides_how_apprise_converts_it(
+    body_format: str, arrives: str
+) -> None:
+    async with serving(StubServer(status=200)) as stub:
+        # A destination that takes HTML, as email does.
+        url = stub.url.replace("http://", "json://") + "/notify?format=html"
+
+        assert await AppriseSender().send(
+            [url], "Title", "**Disk** almost full", body_format=body_format
+        )
+
+    (request,) = stub.requests
+    assert json.loads(request.body)["message"] == arrives
+
+
 async def test_a_refusing_destination_reports_failure() -> None:
     async with serving(StubServer(status=500)) as stub:
         url = stub.url.replace("http://", "json://")
@@ -65,6 +87,7 @@ async def test_the_recording_sender_keeps_what_it_was_given() -> None:
     sender = RecordingSender(accept=False)
 
     assert await sender.send(["json://a"], "Title", "Body") is False
-    assert sender.sent == [Sent(["json://a"], "Title", "Body")]
-    await sender.send([], "Second", "")
+    assert sender.sent == [Sent(["json://a"], "Title", "Body", "text")]
+    await sender.send([], "Second", "**x**", body_format="markdown")
     assert sender.titles == ["Title", "Second"]
+    assert sender.sent[1].body_format == "markdown"
