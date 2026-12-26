@@ -34,14 +34,17 @@ updates:
       exclude:
         - "jigkit"
     groups:
+      python:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       python-majors:
         patterns:
           - "*"
         update-types:
           - "major"
-      python:
-        patterns:
-          - "*"
 
   # The npm package's development dependencies and its peer ranges.
   - package-ecosystem: "npm"
@@ -53,11 +56,14 @@ updates:
       exclude:
         - "@jmerhar/*"
     groups:
+      js:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       js-majors:
         patterns:
           - "*"
         update-types:
           - "major"
-      js:
-        patterns:
-          - "*"

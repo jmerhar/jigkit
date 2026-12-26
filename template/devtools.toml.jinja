@@ -71,18 +71,23 @@ defaults_optional = false
 
 # .github/dependabot.yml, generated from these by `make devtools-fix`: GitHub Actions, then each
 # update below. Each takes a release once it is three days old, in one weekly pull request of minor
-# and patch releases and another of majors, which waits for a hand migration. A pull request builds
+# and patch releases and another of majors, which waits for a hand migration. Naming the minor and
+# patch update types puts the update's own group first; without them Dependabot takes the majors
+# group, which matches every dependency, as the more specific one and opens a pull request per
+# minor release. A pull request builds
 # the image, so a dependency that breaks it fails there.
 [[dependabot.update]]
 ecosystem = "npm"
 directory = "/frontend"
 group = "frontend"
+update_types = ["minor", "patch"]
 comment = "The interface."
 
 [[dependabot.update]]
 ecosystem = "pip"
 directory = "/backend"
 group = "backend"
+update_types = ["minor", "patch"]
 comment = "The backend's declared ranges; only a release outside one opens a pull request."
 
 # codecov.yml, generated from coverage.toml and this by `make devtools-fix`.

@@ -11,6 +11,16 @@ All notable changes to jigkit are recorded here. The Python and npm packages sha
   destination: Markdown becomes HTML for email and is sent as written to the rest. `Sent`
   records it. A call without it sends plain text, as before.
 
+### Fixed
+
+- The template's Dependabot configuration names the minor and patch update types on each
+  update's own group, which it lists first. Dependabot took the majors group, matching every
+  dependency, as the more specific one and opened a pull request for each minor release, which
+  failed for packages released in lockstep. An application rendered earlier gets this with
+  `copier update`, or by adding `update_types = ["minor", "patch"]` to each
+  `[[dependabot.update]]` in its devtools.toml and running `make devtools-fix`. A widened version
+  range, which has no semver type, then comes as a pull request of its own.
+
 ## 0.26.0 — 2026-12-25
 
 Upgrading: plain SQLite transactions behave as in 0.25.1, left to the sqlite3 driver: each read

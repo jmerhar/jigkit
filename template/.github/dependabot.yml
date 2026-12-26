@@ -34,14 +34,17 @@ updates:
       exclude:
         - "@jmerhar/*"
     groups:
+      frontend:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       frontend-majors:
         patterns:
           - "*"
         update-types:
           - "major"
-      frontend:
-        patterns:
-          - "*"
 
   # The backend's declared ranges; only a release outside one opens a pull request.
   - package-ecosystem: "pip"
@@ -53,11 +56,14 @@ updates:
       exclude:
         - "jigkit"
     groups:
+      backend:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       backend-majors:
         patterns:
           - "*"
         update-types:
           - "major"
-      backend:
-        patterns:
-          - "*"
