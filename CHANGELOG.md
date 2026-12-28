@@ -2,6 +2,18 @@
 
 All notable changes to jigkit are recorded here. The Python and npm packages share one version.
 
+## Unreleased
+
+### Added
+
+- `@jmerhar/jigkit/clipboard`: `copyText(text)` copies and says whether it worked, false where
+  the page is offered no clipboard (one not served over https) or the browser refuses it.
+- `CopyButton` in `@jmerhar/jigkit/clipboard/svelte`: a button that copies a text. It says it is
+  copied only while its text is still the one it copied, so a button whose text changes never
+  claims a copy of something else, and when nothing could be copied it says so in a status
+  message beside it (`copy-status`, which base.css hides while empty). The words, icons, classes
+  and an icon-only form with its own name for a screen reader are the application's.
+
 ## 0.27.0 — 2026-12-26
 
 ### Added

@@ -155,6 +155,11 @@ small {
   color: var(--danger);
 }
 
+/* A copy button's message when nothing could be copied; it takes no room while it is empty. */
+.copy-status:empty {
+  display: none;
+}
+
 /*
  * The header: the application's name, its navigation, and anything after it (a search box).
  * On a narrow screen the navigation folds behind a menu-toggle button, open while the header

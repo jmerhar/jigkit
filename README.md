@@ -15,7 +15,7 @@ once and tested once.
 | Directory | Package | Contents |
 |---|---|---|
 | [`python/`](python/) | `jigkit` (PyPI) | settings, database, migrations, encrypted columns, logging, health probe, secrets, sinks with a durable spool, InfluxDB, a push-monitor heartbeat, FastAPI building blocks, a tick scheduler, Apprise notifications, rate limiting, logins, database sessions and passkeys, pytest plugin |
-| [`js/`](js/) | `@jmerhar/jigkit` (npm) | browser storage, theme, language over Paraglide, an API client core, formatters, passkeys in the browser |
+| [`js/`](js/) | `@jmerhar/jigkit` (npm) | browser storage, theme, language over Paraglide, an API client core, formatters, passkeys in the browser, copying to the clipboard |
 
 Both are released together under one version.
 
